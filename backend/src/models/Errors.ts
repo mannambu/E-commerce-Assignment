@@ -17,6 +17,16 @@ export class ErrorWithStatus {
   }
 }
 
+export class ConfirmationRequiredError extends ErrorWithStatus {
+  requiresConfirmation: boolean
+  [key: string]: unknown
+  constructor({ message, status = HTTP_STATUS.UNPROCESSABLE_ENTITY, ...extra }: { message: string; status?: number; [key: string]: unknown }) {
+    super({ message, status })
+    this.requiresConfirmation = true
+    Object.assign(this, extra)
+  }
+}
+
 export class EntityError extends ErrorWithStatus {
   errors: ErrorsType
   constructor({ message = USERS_MESSAGES.VALIDATION_ERROR, errors }: { message?: string; errors: ErrorsType }) {

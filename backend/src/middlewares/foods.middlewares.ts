@@ -26,7 +26,8 @@ const nonnegativeNumber = (value: unknown) => {
   return Number.isFinite(Number(value)) && Number(value) >= 0
 }
 
-function foodBodyValidator(partial: boolean): RequestHandler {
+function foodBodyValidator(mode: 'create' | 'patch' | 'put'): RequestHandler {
+  const partial = mode === 'patch'
   const field = (
     check: (value: unknown) => boolean,
     message: string,
@@ -97,7 +98,38 @@ function foodBodyValidator(partial: boolean): RequestHandler {
       'isActive phải là boolean hoặc chuỗi true/false',
       { options: (value) => value === true || value === 'true' },
       true
-    )
+    ),
+    confirmCalorieMismatch: field(
+      (value) => typeof value === 'boolean' || value === 'true' || value === 'false',
+      'confirmCalorieMismatch phải là boolean',
+      { options: (value) => value === true || value === 'true' },
+      true
+    ),
+    ...(mode === 'put'
+      ? {
+          version: field(
+            (value) =>
+              (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value.trim()))) &&
+              Number.isSafeInteger(Number(value)) &&
+              Number(value) >= 0,
+            'version là bắt buộc và phải là số nguyên không âm để chống ghi đè đồng thời',
+            { options: Number },
+            false
+          )
+        }
+      : mode === 'patch'
+        ? {
+            expectedVersion: field(
+              (value) =>
+                (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value.trim()))) &&
+                Number.isSafeInteger(Number(value)) &&
+                Number(value) >= 0,
+              'expectedVersion phải là số nguyên không âm',
+              { options: Number },
+              true
+            )
+          }
+        : {})
   }
   const runValidation = validate(checkSchema(schema, ['body']))
   return (req, res, next) => {
@@ -119,5 +151,6 @@ function foodBodyValidator(partial: boolean): RequestHandler {
   }
 }
 
-export const createFoodValidator = foodBodyValidator(false)
-export const updateFoodValidator = foodBodyValidator(true)
+export const createFoodValidator = foodBodyValidator('create')
+export const updateFoodValidator = foodBodyValidator('patch')
+export const replaceFoodValidator = foodBodyValidator('put')

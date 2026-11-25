@@ -18,5 +18,12 @@ export const FOOD_WRITABLE_FIELDS = [
 
 export type CreateFoodReqBody = Pick<FoodType, Exclude<(typeof FOOD_WRITABLE_FIELDS)[number], 'isActive'>> & {
   isActive?: boolean
+  confirmCalorieMismatch?: boolean
 }
-export type UpdateFoodReqBody = Partial<CreateFoodReqBody>
+export type UpdateFoodReqBody = Partial<CreateFoodReqBody> & {
+  expectedVersion?: number
+  version?: number
+}
+export type ReplaceFoodReqBody = CreateFoodReqBody & {
+  version: number
+}
