@@ -1,8 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CalendarDays,
-  Flame,
-  Loader2,
   Plus,
   Scale,
   AlertTriangle,
@@ -10,20 +7,36 @@ import {
   CheckCircle2,
   TrendingDown,
   TrendingUp,
-  Minus
+  Minus,
+  Info,
+  ShieldAlert,
+  Loader2,
+  Calendar
 } from 'lucide-react';
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import {
+  ComposedChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  ReferenceLine,
+  Legend
+} from 'recharts';
 import Sidebar from '@/components/dashboard/Sidebar';
 import Header from '@/components/dashboard/Header';
 import api from '@/services/api';
+import { apiError } from '@/lib/admin';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { cn } from '@/lib/utils';
 import { getVietnamLocalDate } from '@/lib/date';
+import { useAuth, type UserHealthProfile } from '@/context/AuthContext';
 
 type CalorieEntry = {
-  sourceType: 'Order' | 'Manual' | 'Legacy';
+  sourceType: 'Order' | 'Manual' | 'Legacy' | 'MealPlan';
   caloriesConsumed: number;
   note?: string;
 };
@@ -37,54 +50,120 @@ type DailyHistory = {
 type WeightRecord = {
   date: string;
   weightKg: number;
+  trendWeightKg?: number;
   note?: string;
 };
 
+type WeightRange = '30d' | '3m' | 'all';
+
+const RANGE_OPTIONS: Array<{ value: WeightRange; label: string }> = [
+  { value: '30d', label: '30 ngày' },
+  { value: '3m', label: '3 tháng' },
+  { value: 'all', label: 'Tất cả' }
+];
+
 export default function UserDiary() {
+  const { refreshUser } = useAuth();
+  const weightInputRef = useRef<HTMLInputElement | null>(null);
+
   const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
   // Calorie State
   const [targetCalories, setTargetCalories] = useState(2000);
   const [todayCalories, setTodayCalories] = useState(0);
-  const [calorieHistory, setCalorieHistory] = useState<DailyHistory[]>([]);
+  const [, setCalorieHistory] = useState<DailyHistory[]>([]);
   const [calorieDate, setCalorieDate] = useState(() => getVietnamLocalDate());
   const [manualCalories, setManualCalories] = useState('');
   const [calorieNote, setCalorieNote] = useState('');
   const [isSubmittingCalories, setIsSubmittingCalories] = useState(false);
 
-  // Weight State
+  // Weight & Health Profile State (WF-18)
+  const [weightRange, setWeightRange] = useState<WeightRange>('30d');
   const [weightHistory, setWeightHistory] = useState<WeightRecord[]>([]);
+  const [allTimeWeightCount, setAllTimeWeightCount] = useState(0);
+  const [targetWeightKg, setTargetWeightKg] = useState<number | null>(null);
+  const [healthProfile, setHealthProfile] = useState<UserHealthProfile | null>(null);
   const [weightDate, setWeightDate] = useState(() => getVietnamLocalDate());
   const [inputWeight, setInputWeight] = useState('');
+  const [weightNote, setWeightNote] = useState('');
+  const [weightFieldError, setWeightFieldError] = useState<string | null>(null);
   const [isSubmittingWeight, setIsSubmittingWeight] = useState(false);
 
-  // Fluctuation Alert Modal State
+  // Fluctuation Alert Modal State (FR-HLT-012)
   const [fluctuationAlert, setFluctuationAlert] = useState<{
+    message: string;
     diffKg: number;
     percentDiff: number;
     pendingWeight: number;
     pendingDate: string;
+    pendingNote: string;
+    referenceWeightKg?: number;
   } | null>(null);
   const [fluctuationConfirmed, setFluctuationConfirmed] = useState(false);
 
-  const fetchTrackingData = async () => {
+  const fetchWeightSeries = async (range: WeightRange) => {
+    const [rangeRes, allRes] = await Promise.all([
+      api.get(`/tracking/weight-history?range=${range}`),
+      range === 'all' ? Promise.resolve(null) : api.get('/tracking/weight-history?range=all')
+    ]);
+    const payload = rangeRes.data?.result;
+    const rawSeries: WeightRecord[] = Array.isArray(payload?.series)
+      ? payload.series
+      : Array.isArray(payload)
+        ? payload
+        : [];
+    const sorted = rawSeries
+      .map((w: any) => ({
+        date: w.date ? String(w.date).slice(0, 10) : '',
+        weightKg: Number(w.weightKg || 0),
+        trendWeightKg: typeof w.trendWeightKg === 'number' ? w.trendWeightKg : undefined,
+        note: w.note || ''
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    setWeightHistory(sorted);
+    if (range === 'all') {
+      setAllTimeWeightCount(sorted.length);
+    } else if (allRes) {
+      const allSeries = allRes.data?.result?.series;
+      setAllTimeWeightCount(Array.isArray(allSeries) ? allSeries.length : sorted.length);
+    }
+    if (payload?.targetWeight !== undefined) {
+      setTargetWeightKg(typeof payload.targetWeight === 'number' ? payload.targetWeight : null);
+    }
+    if (payload?.metrics) {
+      setHealthProfile((prev) => ({
+        ...(prev || ({} as UserHealthProfile)),
+        ...payload.metrics,
+        goal: payload.goal || prev?.goal || 'MaintainWeight',
+        weightKg: payload.currentWeight ?? prev?.weightKg ?? 0,
+        targetWeightKg: payload.targetWeight ?? prev?.targetWeightKg
+      }));
+      if (payload.metrics.targetCalories) {
+        setTargetCalories(Math.round(Number(payload.metrics.targetCalories)));
+      }
+    }
+  };
+
+  const fetchTrackingData = async (rangeOverride?: WeightRange) => {
+    const activeRange = rangeOverride ?? weightRange;
     try {
       setIsLoading(true);
+      setFetchError(null);
       setWarning(null);
 
-      const [historyCalRes, todayCalRes, weightHistRes, userMeRes] = await Promise.allSettled([
+      const [historyCalRes, todayCalRes, userMeRes] = await Promise.all([
         api.get('/tracking/calories'),
         api.get('/tracking/calories/today'),
-        api.get('/tracking/weight-history'),
         api.get('/users/me')
       ]);
 
-      if (historyCalRes.status === 'fulfilled') {
-        const result = historyCalRes.value.data?.result;
-        const rawHistory = Array.isArray(result?.history) ? result.history : [];
-        const mapped: DailyHistory[] = rawHistory.map((item: any) => ({
+      const calResult = historyCalRes.data?.result;
+      const rawHistory = Array.isArray(calResult?.history) ? calResult.history : [];
+      setCalorieHistory(
+        rawHistory.map((item: any) => ({
           date: item.date,
           caloriesConsumed: Number(item.caloriesConsumed || 0),
           entries: Array.isArray(item.entries)
@@ -94,68 +173,63 @@ export default function UserDiary() {
                 note: entry.note
               }))
             : []
-        }));
+        }))
+      );
+      if (calResult?.targetCalories) {
+        setTargetCalories(Math.round(Number(calResult.targetCalories)));
+      }
 
-        setCalorieHistory(mapped);
-        if (result?.targetCalories) {
-          setTargetCalories(Number(result.targetCalories));
+      const todayCal = todayCalRes.data?.result;
+      if (todayCal) {
+        setTodayCalories(Math.round(Number(todayCal.caloriesConsumed || 0)));
+        if (todayCal.targetCalories) {
+          setTargetCalories(Math.round(Number(todayCal.targetCalories)));
         }
       }
 
-      if (todayCalRes.status === 'fulfilled') {
-        const t = todayCalRes.value.data?.result;
-        if (t) {
-          setTodayCalories(Number(t.caloriesConsumed || 0));
-          if (t.targetCalories) {
-            setTargetCalories(Number(t.targetCalories));
-          }
+      const me = userMeRes.data?.result;
+      if (me?.healthProfile) {
+        setHealthProfile(me.healthProfile);
+        if (me.healthProfile.targetCalories) {
+          setTargetCalories(Math.round(Number(me.healthProfile.targetCalories)));
+        }
+        if (typeof me.healthProfile.targetWeightKg === 'number') {
+          setTargetWeightKg(me.healthProfile.targetWeightKg);
         }
       }
 
-      if (weightHistRes.status === 'fulfilled') {
-        const rawWeights = weightHistRes.value.data?.result;
-        if (Array.isArray(rawWeights)) {
-          const sorted = rawWeights
-            .map((w: any) => ({
-              date: w.date ? String(w.date).slice(0, 10) : '',
-              weightKg: Number(w.weightKg || w.weight || 0),
-              note: w.note
-            }))
-            .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-          setWeightHistory(sorted);
-        }
-      }
-
-      if (userMeRes.status === 'fulfilled') {
-        const me = userMeRes.value.data?.result;
-        if (me?.healthProfile?.targetCalories) {
-          setTargetCalories(Number(me.healthProfile.targetCalories));
-        }
-      }
-    } catch (error) {
+      await fetchWeightSeries(activeRange);
+    } catch (error: any) {
       console.error('Lỗi tải dữ liệu nhật ký:', error);
-      setWarning('Có lỗi xảy ra khi tải dữ liệu nhật ký thực phẩm và cân nặng.');
+      setFetchError(apiError(error) || 'Không thể tải dữ liệu nhật ký dinh dưỡng và cân nặng.');
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchTrackingData();
+    void fetchTrackingData();
   }, []);
 
-  // Most recent weight
+  const handleChangeRange = async (nextRange: WeightRange) => {
+    setWeightRange(nextRange);
+    try {
+      setWarning(null);
+      await fetchWeightSeries(nextRange);
+    } catch (error) {
+      setWarning(apiError(error));
+    }
+  };
+
   const latestWeight = useMemo(() => {
     if (weightHistory.length === 0) return null;
     return weightHistory[weightHistory.length - 1];
   }, [weightHistory]);
 
-  // Calorie calculations
   const remainingCalories = Math.max(0, targetCalories - todayCalories);
   const isExceededTarget = todayCalories > targetCalories;
   const calorieProgressPercent = Math.min(100, Math.round((todayCalories / (targetCalories || 1)) * 100));
 
-  // Add Manual Calorie Log
   const handleAddManualCalories = async () => {
     const calories = Number(manualCalories);
     if (!calorieDate || !Number.isFinite(calories) || calories <= 0) {
@@ -181,60 +255,81 @@ export default function UserDiary() {
 
       await fetchTrackingData();
     } catch (error: any) {
-      setWarning(error?.response?.data?.message || 'Không thể thêm nhật ký calories.');
+      setWarning(apiError(error));
     } finally {
       setIsSubmittingCalories(false);
     }
   };
 
-  // Pre-check Weight Update for Fluctuations (NFR-HLT-004)
   const handleRequestUpdateWeight = async () => {
-    const weightNum = Number(inputWeight);
-    if (!weightDate || !Number.isFinite(weightNum) || weightNum < 30 || weightNum > 300) {
-      setWarning('Vui lòng nhập số cân nặng hợp lệ trong khoảng từ 30kg đến 300kg.');
+    setWeightFieldError(null);
+    setWarning(null);
+
+    if (!weightDate) {
+      setWeightFieldError('Vui lòng chọn ngày đo cân nặng.');
       return;
     }
 
-    if (latestWeight) {
-      const diffKg = Math.abs(weightNum - latestWeight.weightKg);
-      const percentDiff = (diffKg / latestWeight.weightKg) * 100;
-      const daysDiff =
-        Math.abs(new Date(weightDate).getTime() - new Date(latestWeight.date).getTime()) / (1000 * 3600 * 24);
+    const weightNum = Number(inputWeight);
+    if (!inputWeight.trim() || !Number.isFinite(weightNum) || weightNum < 25 || weightNum > 300) {
+      setWeightFieldError('Cân nặng phải nằm trong khoảng hợp lệ từ 25 đến 300 kg (25–300 kg).');
+      return;
+    }
 
-      // Fluctuation threshold: > 5% within 7 days, > 3kg within 7 days, hoặc biến động đột ngột >= 10kg (US-09)
-      if ((daysDiff <= 7 && (percentDiff > 5 || diffKg > 3)) || diffKg >= 10) {
+    await executeWeightUpdate(weightNum, weightDate, weightNote.trim(), false);
+  };
+
+  const executeWeightUpdate = async (
+    w: number,
+    d: string,
+    noteText: string,
+    confirmAbnormalChange: boolean
+  ) => {
+    try {
+      setIsSubmittingWeight(true);
+      setWarning(null);
+      setWeightFieldError(null);
+
+      const response = await api.put('/tracking/weight', {
+        date: d,
+        weightKg: w,
+        ...(noteText ? { note: noteText } : {}),
+        ...(confirmAbnormalChange ? { confirmAbnormalChange: true } : {})
+      });
+
+      const result = response.data?.result;
+      setInputWeight('');
+      setWeightNote('');
+      setFluctuationAlert(null);
+      setFluctuationConfirmed(false);
+
+      const safetyNote = result?.safetyWarning ? ` (${result.safetyWarning})` : '';
+      setSuccessNotice(`Đã cập nhật cân nặng ${w} kg thành công!${safetyNote}`);
+      setTimeout(() => setSuccessNotice(null), 4500);
+
+      await Promise.all([fetchTrackingData(), refreshUser()]);
+      window.dispatchEvent(new Event('fitbite-profile-updated'));
+    } catch (error: any) {
+      const data = error?.response?.data;
+      if (data?.requiresConfirmation && data?.warning) {
         setFluctuationAlert({
-          diffKg: Number(diffKg.toFixed(1)),
-          percentDiff: Number(percentDiff.toFixed(1)),
-          pendingWeight: weightNum,
-          pendingDate: weightDate
+          message: data.warning.message || data.message,
+          diffKg: Number(data.warning.diffKg || 0),
+          percentDiff: Number(data.warning.percentDiff || 0),
+          pendingWeight: w,
+          pendingDate: d,
+          pendingNote: noteText,
+          referenceWeightKg: data.warning.referenceWeightKg
         });
         setFluctuationConfirmed(false);
         return;
       }
-    }
-
-    await executeWeightUpdate(weightNum, weightDate);
-  };
-
-  const executeWeightUpdate = async (w: number, d: string) => {
-    try {
-      setIsSubmittingWeight(true);
-      setWarning(null);
-
-      await api.put('/tracking/weight', {
-        date: d,
-        weightKg: w
-      });
-
-      setInputWeight('');
-      setFluctuationAlert(null);
-      setSuccessNotice(`Đã cập nhật cân nặng ${w}kg thành công!`);
-      setTimeout(() => setSuccessNotice(null), 3500);
-
-      await fetchTrackingData();
-    } catch (error: any) {
-      setWarning(error?.response?.data?.message || 'Không thể cập nhật cân nặng.');
+      const msg = apiError(error);
+      if (error?.response?.status === 422) {
+        setWeightFieldError(msg);
+      } else {
+        setWarning(msg);
+      }
     } finally {
       setIsSubmittingWeight(false);
     }
@@ -244,18 +339,51 @@ export default function UserDiary() {
     return (
       <div className="flex min-h-screen role-page-shell">
         <Sidebar role="user" />
-        <div className="flex-1 flex items-center justify-center">
-          <Loader2 className="animate-spin text-orange-500" size={40} />
+        <div className="flex-1 flex flex-col min-w-0">
+          <Header title="Nhật ký dinh dưỡng & Cân nặng" userRole="Người dùng" hideSearch={true} />
+          <div role="status" className="flex-1 flex flex-col items-center justify-center p-8 gap-3">
+            <Loader2 className="animate-spin text-orange-500" size={40} />
+            <p className="text-sm font-medium text-gray-500">Đang tải dữ liệu cân nặng và chỉ số dinh dưỡng...</p>
+          </div>
         </div>
       </div>
     );
   }
 
-  // Chart data formatting
+  if (fetchError) {
+    return (
+      <div className="flex min-h-screen role-page-shell">
+        <Sidebar role="user" />
+        <div className="flex-1 flex flex-col min-w-0">
+          <Header title="Nhật ký dinh dưỡng & Cân nặng" userRole="Người dùng" hideSearch={true} />
+          <main className="p-4 sm:p-8 flex-1 flex items-center justify-center">
+            <div role="alert" className="bg-white rounded-3xl border border-red-200 p-8 max-w-md w-full text-center space-y-4 shadow-sm">
+              <div className="w-14 h-14 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+                <AlertTriangle size={28} />
+              </div>
+              <h2 className="text-lg font-black text-gray-900">Không thể tải dữ liệu theo dõi</h2>
+              <p className="text-sm text-red-700">{fetchError}</p>
+              <Button onClick={() => void fetchTrackingData()} className="min-h-[44px] rounded-xl px-6">
+                <RotateCcw size={16} className="mr-2" /> Thử lại
+              </Button>
+            </div>
+          </main>
+        </div>
+      </div>
+    );
+  }
+
   const chartData = weightHistory.map((item) => ({
-    date: new Date(item.date).toLocaleDateString('vi-VN', { month: 'numeric', day: 'numeric' }),
-    weight: item.weightKg
+    rawDate: item.date,
+    date: item.date.split('-').reverse().slice(0, 2).join('/'),
+    weight: item.weightKg,
+    trend: item.trendWeightKg
   }));
+
+  const isEmptyAllTime = allTimeWeightCount === 0 && weightHistory.length === 0;
+  const displayedBmr = healthProfile?.bmr ? Math.round(healthProfile.bmr) : null;
+  const displayedTdee = healthProfile?.tdee ? Math.round(healthProfile.tdee) : null;
+  const displayedTarget = healthProfile?.targetCalories ? Math.round(healthProfile.targetCalories) : targetCalories;
 
   return (
     <div className="flex min-h-screen role-page-shell">
@@ -264,17 +392,17 @@ export default function UserDiary() {
       <div className="flex-1 flex flex-col min-w-0">
         <Header title="Nhật ký dinh dưỡng & Cân nặng" userRole="Người dùng" hideSearch={true} />
 
-        <main className="p-8 space-y-8 overflow-y-auto min-w-0">
+        <main className="p-4 sm:p-8 space-y-6 sm:space-y-8 overflow-y-auto min-w-0">
           {/* Alerts */}
           {warning && (
-            <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-800 flex items-center gap-2">
+            <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-800 flex items-center gap-2">
               <AlertTriangle size={18} className="shrink-0 text-red-600" />
               <span>{warning}</span>
             </div>
           )}
 
           {successNotice && (
-            <div className="rounded-2xl border border-green-200 bg-green-50 p-4 text-sm font-semibold text-green-800 flex items-center gap-2">
+            <div role="status" className="rounded-2xl border border-green-200 bg-green-50 p-4 text-sm font-semibold text-green-800 flex items-center gap-2">
               <CheckCircle2 size={18} className="shrink-0 text-green-600" />
               <span>{successNotice}</span>
             </div>
@@ -296,7 +424,7 @@ export default function UserDiary() {
           )}
 
           {/* Calorie Tracking Dashboard */}
-          <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <section className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
             <article className="bg-white p-6 rounded-[28px] shadow-xs border border-gray-100 flex flex-col justify-between">
               <div>
                 <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Calories hôm nay</p>
@@ -354,8 +482,315 @@ export default function UserDiary() {
             </article>
           </section>
 
+          {/* Weight Tracking Section (WF-18) */}
+          <section className="bg-white p-5 sm:p-8 rounded-[32px] shadow-xs border border-gray-100 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <Scale size={24} className="text-orange-600 shrink-0" />
+                <div>
+                  <h2 className="text-xl font-black text-gray-900">Theo dõi cân nặng & Biểu đồ tiến trình (WF-18)</h2>
+                  <p className="text-xs text-gray-500">
+                    Mỗi ngày chỉ lưu bản ghi mới nhất; tự động tính lại BMR, TDEE và mục tiêu calo (25–300 kg)
+                  </p>
+                </div>
+              </div>
+
+              {latestWeight && (
+                <div className="flex items-center gap-3 bg-orange-50/60 px-4 py-2.5 rounded-2xl border border-orange-100 self-start sm:self-auto">
+                  <span className="text-xs text-orange-800 font-bold uppercase">Cân nặng gần nhất:</span>
+                  <span className="text-lg font-black text-gray-900">{latestWeight.weightKg} kg</span>
+                  <span className="text-xs text-gray-500">
+                    ({latestWeight.date.split('-').reverse().join('/')})
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Synced BMR / TDEE / Target Calories Strip */}
+            {healthProfile && displayedBmr !== null && displayedTdee !== null && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4">
+                    <p className="text-xs font-bold text-slate-500 uppercase">BMR (Cơ bản)</p>
+                    <p className="text-xl font-black text-slate-900 mt-1">
+                      {displayedBmr.toLocaleString('vi-VN')} kcal
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4">
+                    <p className="text-xs font-bold text-slate-500 uppercase">TDEE (Tiêu hao)</p>
+                    <p className="text-xl font-black text-slate-900 mt-1">
+                      {displayedTdee.toLocaleString('vi-VN')} kcal
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-orange-50/70 border border-orange-100 p-4">
+                    <p className="text-xs font-bold text-orange-700 uppercase">Mục tiêu hằng ngày</p>
+                    <p className="text-xl font-black text-orange-600 mt-1">
+                      {displayedTarget.toLocaleString('vi-VN')} kcal
+                    </p>
+                  </div>
+                </div>
+
+                {healthProfile.targetAdjustedToBmr && (
+                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center gap-2.5 font-semibold">
+                    <ShieldAlert size={18} className="text-amber-600 shrink-0" />
+                    <span>{healthProfile.safetyWarning || 'Target đã nâng lên = BMR để đảm bảo an toàn'}</span>
+                  </div>
+                )}
+
+                {healthProfile.pendingGoalChange && (
+                  <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-blue-900 text-xs flex items-center gap-2.5">
+                    <Calendar size={18} className="text-blue-600 shrink-0" />
+                    <span>
+                      Mục tiêu mới dự kiến áp dụng từ tuần tới ({healthProfile.pendingGoalChange.effectiveFromDate} –{' '}
+                      {healthProfile.pendingGoalChange.effectiveEndDate}):{' '}
+                      <strong>{Math.round(healthProfile.pendingGoalChange.targetCalories).toLocaleString('vi-VN')} kcal/ngày</strong>.
+                    </span>
+                  </div>
+                )}
+
+                <p className="text-xs text-slate-500 flex items-start gap-1.5">
+                  <Info size={14} className="text-slate-400 shrink-0 mt-0.5" />
+                  <span>
+                    Miễn trừ trách nhiệm y tế: Chỉ số BMR/TDEE/Target mang tính tham khảo hỗ trợ dinh dưỡng (Mifflin-St Jeor), không thay thế chẩn đoán hay chỉ định y khoa từ bác sĩ.
+                  </span>
+                </p>
+              </div>
+            )}
+
+            {/* Weight Input Form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleRequestUpdateWeight();
+              }}
+              className="space-y-3 pt-2"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                <Input
+                  label="Ngày đo"
+                  type="date"
+                  value={weightDate}
+                  onChange={(e) => setWeightDate(e.target.value)}
+                />
+                <Input
+                  ref={weightInputRef}
+                  label="Cân nặng (25–300 kg)"
+                  type="number"
+                  step="0.1"
+                  placeholder="Ví dụ: 68.5"
+                  value={inputWeight}
+                  error={weightFieldError || undefined}
+                  onChange={(e) => {
+                    setInputWeight(e.target.value);
+                    if (weightFieldError) setWeightFieldError(null);
+                  }}
+                />
+                <Input
+                  label="Ghi chú (tuỳ chọn)"
+                  placeholder="Ví dụ: Đo buổi sáng sau khi ngủ dậy"
+                  value={weightNote}
+                  maxLength={300}
+                  onChange={(e) => setWeightNote(e.target.value)}
+                />
+                <div className="flex items-end">
+                  <Button
+                    type="submit"
+                    disabled={isSubmittingWeight}
+                    className="w-full min-h-[44px] rounded-xl"
+                  >
+                    {isSubmittingWeight ? 'Đang lưu...' : 'Cập nhật cân nặng'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+
+            {/* Range Selector Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-100">
+              <h3 className="text-sm font-bold text-gray-800">Biểu đồ tiến trình cân nặng</h3>
+              <div className="flex items-center gap-1.5 bg-gray-100 p-1 rounded-xl" role="tablist" aria-label="Khoảng thời gian biểu đồ cân nặng">
+                {RANGE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={weightRange === opt.value}
+                    onClick={() => void handleChangeRange(opt.value)}
+                    className={cn(
+                      'px-3.5 py-2 rounded-lg text-xs font-bold transition-all min-h-[44px]',
+                      weightRange === opt.value
+                        ? 'bg-white text-orange-600 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Empty State vs Populated Chart */}
+            {isEmptyAllTime ? (
+              <div className="py-12 px-4 rounded-3xl bg-orange-50/40 border border-dashed border-orange-200 text-center space-y-4">
+                <div className="w-16 h-16 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center mx-auto">
+                  <Scale size={32} />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-base font-black text-gray-900">Chưa có dữ liệu cân nặng</h4>
+                  <p className="text-xs text-gray-500 max-w-md mx-auto">
+                    Hãy ghi lại cân nặng hôm nay để theo dõi xu hướng cơ thể và tự động đồng bộ mức calo mục tiêu hằng ngày.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  onClick={() => weightInputRef.current?.focus()}
+                  className="min-h-[44px] rounded-xl px-6"
+                >
+                  <Plus size={16} className="mr-1.5" /> Ghi cân nặng đầu tiên
+                </Button>
+              </div>
+            ) : weightHistory.length === 0 ? (
+              <div className="py-10 px-4 rounded-2xl bg-gray-50 border border-gray-100 text-center space-y-2">
+                <p className="text-sm font-bold text-gray-700">Chưa có bản ghi trong khoảng thời gian đã chọn</p>
+                <p className="text-xs text-gray-500">Thử chuyển sang tab "3 tháng" hoặc "Tất cả" để xem dữ liệu cũ hơn.</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {weightHistory.length === 1 && (
+                  <p className="text-xs text-gray-500 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">
+                    Cần ít nhất 2 ngày đo cân nặng để vẽ đường xu hướng và mốc mục tiêu trên biểu đồ.
+                  </p>
+                )}
+                <div className="h-[280px] w-full min-w-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart data={chartData} margin={{ top: 12, right: 16, left: 0, bottom: 8 }}>
+                      <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="#f0f0f0" />
+                      <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 12 }} />
+                      <YAxis
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fill: '#6b7280', fontSize: 12 }}
+                        domain={['dataMin - 2', 'dataMax + 2']}
+                        unit=" kg"
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          borderRadius: '16px',
+                          border: '1px solid #e5e7eb',
+                          boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)'
+                        }}
+                        labelFormatter={(label, payload) => {
+                          const raw = payload?.[0]?.payload?.rawDate;
+                          return raw ? `Ngày: ${String(raw).split('-').reverse().join('/')}` : `Ngày: ${label}`;
+                        }}
+                        formatter={(val: any, name: any) => [
+                          `${val} kg`,
+                          name === 'trend' ? 'Đường xu hướng' : 'Cân nặng'
+                        ]}
+                      />
+                      <Legend />
+                      <Line
+                        name="Cân nặng (kg)"
+                        type="monotone"
+                        dataKey="weight"
+                        stroke="#f97316"
+                        strokeWidth={3}
+                        dot={{ r: 5, fill: '#f97316', strokeWidth: 2, stroke: '#fff' }}
+                        activeDot={{ r: 7 }}
+                      />
+                      {chartData.length >= 2 && (
+                        <Line
+                          name="Đường xu hướng"
+                          type="linear"
+                          dataKey="trend"
+                          stroke="#0d9488"
+                          strokeWidth={2}
+                          strokeDasharray="6 4"
+                          dot={false}
+                        />
+                      )}
+                      {chartData.length >= 2 && targetWeightKg !== null && (
+                        <ReferenceLine
+                          y={targetWeightKg}
+                          stroke="#6366f1"
+                          strokeDasharray="4 4"
+                          strokeWidth={2}
+                          label={{
+                            value: `Mốc mục tiêu: ${targetWeightKg} kg`,
+                            position: 'insideTopRight',
+                            fill: '#4f46e5',
+                            fontSize: 12,
+                            fontWeight: 700
+                          }}
+                        />
+                      )}
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+
+            {/* Accessible Weight Data Table (FR-TRK-004, NFR-USA-006) */}
+            <div className="pt-4 space-y-2">
+              <h3 className="text-sm font-bold text-gray-800">Bảng dữ liệu lịch sử cân nặng</h3>
+              <div className="overflow-x-auto border border-gray-100 rounded-2xl">
+                <table className="w-full min-w-[540px] text-left text-xs" aria-label="Bảng dữ liệu lịch sử cân nặng">
+                  <thead className="bg-gray-50 border-b border-gray-100 text-gray-600 uppercase font-bold">
+                    <tr>
+                      <th scope="col" className="py-3 px-4">Ngày</th>
+                      <th scope="col" className="py-3 px-4">Cân nặng (kg)</th>
+                      <th scope="col" className="py-3 px-4">Thay đổi</th>
+                      <th scope="col" className="py-3 px-4">Ghi chú</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-50 text-gray-700 font-semibold">
+                    {weightHistory.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-6 text-center text-gray-400">
+                          Chưa có bản ghi cân nặng nào.
+                        </td>
+                      </tr>
+                    ) : (
+                      weightHistory
+                        .slice()
+                        .reverse()
+                        .map((w, idx, arr) => {
+                          const prev = arr[idx + 1];
+                          const diff = prev ? Number((w.weightKg - prev.weightKg).toFixed(1)) : null;
+
+                          return (
+                            <tr key={w.date} className="hover:bg-gray-50/50">
+                              <td className="py-3 px-4">{w.date.split('-').reverse().join('/')}</td>
+                              <td className="py-3 px-4 font-bold text-gray-900">{w.weightKg} kg</td>
+                              <td className="py-3 px-4">
+                                {diff === null ? (
+                                  <span className="text-gray-400">—</span>
+                                ) : diff > 0 ? (
+                                  <span className="text-amber-700 inline-flex items-center gap-1 font-bold">
+                                    <TrendingUp size={14} /> +{diff} kg
+                                  </span>
+                                ) : diff < 0 ? (
+                                  <span className="text-green-700 inline-flex items-center gap-1 font-bold">
+                                    <TrendingDown size={14} /> {diff} kg
+                                  </span>
+                                ) : (
+                                  <span className="text-gray-500 inline-flex items-center gap-1">
+                                    <Minus size={14} /> 0 kg
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-gray-500 font-normal">{w.note || '—'}</td>
+                            </tr>
+                          );
+                        })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
           {/* Manual Calorie Entry Form */}
-          <section className="bg-white p-8 rounded-[32px] shadow-xs border border-gray-100 space-y-6">
+          <section className="bg-white p-5 sm:p-8 rounded-[32px] shadow-xs border border-gray-100 space-y-6">
             <div className="flex items-center gap-3">
               <Plus size={22} className="text-gray-900" />
               <h2 className="text-xl font-black text-gray-900">Ghi nhận calories từ món ăn ngoài thực đơn</h2>
@@ -387,198 +822,49 @@ export default function UserDiary() {
 
             <div className="flex justify-end">
               <Button
-                onClick={handleAddManualCalories}
+                onClick={() => void handleAddManualCalories()}
                 disabled={isSubmittingCalories}
-                className="rounded-xl px-6 h-11"
+                className="rounded-xl px-6 min-h-[44px]"
               >
                 {isSubmittingCalories ? 'Đang lưu...' : 'Lưu vào nhật ký calories'}
               </Button>
             </div>
           </section>
-
-          {/* Weight Tracking Section */}
-          <section className="bg-white p-8 rounded-[32px] shadow-xs border border-gray-100 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <Scale size={24} className="text-gray-900" />
-                <div>
-                  <h2 className="text-xl font-black text-gray-900">Theo dõi cân nặng thực tế</h2>
-                  <p className="text-xs text-gray-500">Ghi chép cân nặng đều đặn để điều chỉnh calo mục tiêu</p>
-                </div>
-              </div>
-
-              {latestWeight && (
-                <div className="flex items-center gap-3 bg-gray-50 px-4 py-2 rounded-2xl border border-gray-100">
-                  <span className="text-xs text-gray-500 font-bold uppercase">Cân nặng gần nhất:</span>
-                  <span className="text-lg font-black text-gray-900">{latestWeight.weightKg} kg</span>
-                  <span className="text-[11px] text-gray-400">
-                    ({new Date(latestWeight.date).toLocaleDateString('vi-VN')})
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Input Weight */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-              <Input
-                label="Ngày đo"
-                type="date"
-                value={weightDate}
-                onChange={(e) => setWeightDate(e.target.value)}
-              />
-              <Input
-                label="Cân nặng (kg)"
-                type="number"
-                step="0.1"
-                placeholder="Ví dụ: 68.5"
-                value={inputWeight}
-                onChange={(e) => setInputWeight(e.target.value)}
-              />
-              <div className="flex items-end">
-                <Button
-                  onClick={handleRequestUpdateWeight}
-                  disabled={isSubmittingWeight || !inputWeight}
-                  className="w-full h-11 rounded-xl"
-                >
-                  {isSubmittingWeight ? 'Đang lưu...' : 'Cập nhật cân nặng'}
-                </Button>
-              </div>
-            </div>
-
-            {/* Weight Chart (Recharts) */}
-            {chartData.length > 1 && (
-              <div className="pt-6 space-y-2">
-                <h3 className="text-sm font-bold text-gray-700">Biểu đồ tiến trình cân nặng</h3>
-                <div className="h-[260px] w-full min-w-0">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData}>
-                      <defs>
-                        <linearGradient id="weightGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#f97316" stopOpacity={0.3} />
-                          <stop offset="95%" stopColor="#f97316" stopOpacity={0} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="#f0f0f0" />
-                      <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: '#9ca3af', fontSize: 11 }} />
-                      <YAxis
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fill: '#9ca3af', fontSize: 11 }}
-                        domain={['auto', 'auto']}
-                      />
-                      <Tooltip
-                        contentStyle={{
-                          borderRadius: '16px',
-                          border: 'none',
-                          boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)'
-                        }}
-                        formatter={(val: any) => [`${val} kg`, 'Cân nặng']}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="weight"
-                        stroke="#f97316"
-                        strokeWidth={3}
-                        fillOpacity={1}
-                        fill="url(#weightGrad)"
-                        dot={{ r: 4, fill: '#f97316', strokeWidth: 2, stroke: '#fff' }}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            )}
-
-            {/* Accessible Weight Data Table (NFR-USA-006) */}
-            <div className="pt-4 space-y-2">
-              <h3 className="text-sm font-bold text-gray-700">Bảng dữ liệu lịch sử cân nặng</h3>
-              <div className="overflow-x-auto border border-gray-100 rounded-2xl">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-gray-50 border-b border-gray-100 text-gray-400 uppercase font-bold">
-                    <tr>
-                      <th className="py-3 px-4">Ngày đo</th>
-                      <th className="py-3 px-4">Cân nặng (kg)</th>
-                      <th className="py-3 px-4">Biến động</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-50 text-gray-700 font-semibold">
-                    {weightHistory.length === 0 ? (
-                      <tr>
-                        <td colSpan={3} className="py-6 text-center text-gray-400">
-                          Chưa có bản ghi cân nặng nào.
-                        </td>
-                      </tr>
-                    ) : (
-                      weightHistory
-                        .slice()
-                        .reverse()
-                        .map((w, idx, arr) => {
-                          const prev = arr[idx + 1];
-                          const diff = prev ? Number((w.weightKg - prev.weightKg).toFixed(1)) : null;
-
-                          return (
-                            <tr key={idx} className="hover:bg-gray-50/50">
-                              <td className="py-3 px-4">{new Date(w.date).toLocaleDateString('vi-VN')}</td>
-                              <td className="py-3 px-4 font-bold text-gray-900">{w.weightKg} kg</td>
-                              <td className="py-3 px-4">
-                                {diff === null ? (
-                                  <span className="text-gray-400">-</span>
-                                ) : diff > 0 ? (
-                                  <span className="text-amber-600 flex items-center gap-1 font-bold">
-                                    <TrendingUp size={14} /> +{diff} kg
-                                  </span>
-                                ) : diff < 0 ? (
-                                  <span className="text-green-600 flex items-center gap-1 font-bold">
-                                    <TrendingDown size={14} /> {diff} kg
-                                  </span>
-                                ) : (
-                                  <span className="text-gray-400 flex items-center gap-1">
-                                    <Minus size={14} /> 0 kg
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </section>
         </main>
       </div>
 
-      {/* Fluctuation Confirmation Warning Modal (NFR-HLT-004) */}
+      {/* Fluctuation Confirmation Warning Modal (FR-HLT-012) */}
       {fluctuationAlert && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs" role="dialog" aria-modal="true" aria-labelledby="fluctuation-title">
           <div className="bg-white rounded-[32px] p-6 sm:p-8 max-w-md w-full space-y-6 shadow-2xl">
             <div className="flex items-center gap-3 text-amber-600">
               <div className="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center shrink-0">
                 <AlertTriangle size={26} />
               </div>
-              <h3 className="text-xl font-black text-gray-900 leading-tight">
-                Cảnh báo biến động cân nặng lớn!
+              <h3 id="fluctuation-title" className="text-xl font-black text-gray-900 leading-tight">
+                Cảnh báo biến động cân nặng bất thường
               </h3>
             </div>
 
             <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
-              Số cân bạn vừa nhập (<strong>{fluctuationAlert.pendingWeight} kg</strong>) có mức chênh lệch{' '}
-              <strong>{fluctuationAlert.diffKg} kg</strong> ({fluctuationAlert.percentDiff}%) so với bản ghi gần nhất{' '}
-              (<strong>{latestWeight?.weightKg} kg</strong>).
+              {fluctuationAlert.message}
             </p>
 
             <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
-              <p className="font-bold">Lưu ý sức khỏe:</p>
-              <p>Biến động cân nặng vượt quá 5% hoặc quá 3kg trong 1 tuần có thể do nhập nhầm số liệu hoặc tình trạng sức khỏe cần được theo dõi kỹ.</p>
+              <p className="font-bold">Chi tiết chênh lệch:</p>
+              <p>
+                Mới: <strong>{fluctuationAlert.pendingWeight} kg</strong> · Trước đó:{' '}
+                <strong>{fluctuationAlert.referenceWeightKg ?? '—'} kg</strong> (chênh{' '}
+                <strong>{fluctuationAlert.diffKg} kg</strong> / <strong>{fluctuationAlert.percentDiff}%</strong>).
+              </p>
             </div>
 
-            <div className="pt-2">
+            <div className="pt-1">
               <Checkbox
                 id="confirm-fluctuation"
                 checked={fluctuationConfirmed}
                 onChange={(e) => setFluctuationConfirmed(e.target.checked)}
-                label="Tôi xác nhận số liệu cân nặng này là hoàn toàn chính xác."
+                label="Tôi xác nhận số liệu cân nặng này là chính xác và muốn lưu lại."
               />
             </div>
 
@@ -586,16 +872,23 @@ export default function UserDiary() {
               <Button
                 variant="outline"
                 onClick={() => setFluctuationAlert(null)}
-                className="rounded-xl px-5 text-sm"
+                className="rounded-xl px-5 text-sm min-h-[44px]"
               >
                 Hủy bỏ
               </Button>
               <Button
                 disabled={!fluctuationConfirmed || isSubmittingWeight}
-                onClick={() => executeWeightUpdate(fluctuationAlert.pendingWeight, fluctuationAlert.pendingDate)}
-                className="rounded-xl px-5 text-sm bg-orange-600 hover:bg-orange-700 text-white"
+                onClick={() =>
+                  void executeWeightUpdate(
+                    fluctuationAlert.pendingWeight,
+                    fluctuationAlert.pendingDate,
+                    fluctuationAlert.pendingNote,
+                    true
+                  )
+                }
+                className="rounded-xl px-5 text-sm bg-orange-600 hover:bg-orange-700 text-white min-h-[44px]"
               >
-                {isSubmittingWeight ? 'Đang lưu...' : 'Xác nhận cập nhật'}
+                {isSubmittingWeight ? 'Đang lưu...' : 'Xác nhận lưu'}
               </Button>
             </div>
           </div>

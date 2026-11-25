@@ -84,6 +84,7 @@ export interface HealthProfileIntakeReqBody {
   age: number
   heightCm: number
   weightKg: number
+  targetWeightKg?: number
   activityLevel: 'Sedentary' | 'Light' | 'Moderate' | 'Active' | 'Very Active'
   goal: 'LoseFat' | 'GainMuscle' | 'MaintainWeight'
   allergies?: string[]

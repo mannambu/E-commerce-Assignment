@@ -26,6 +26,23 @@ export interface MacroDistribution {
   fat: number
 }
 
+export interface ExactHealthMetrics {
+  bmr: number
+  tdee: number
+  targetCalories: number
+}
+
+export interface PendingGoalChange {
+  goal: HealthGoal
+  effectiveFromDate: string
+  effectiveEndDate: string
+  requestedAt: Date
+  targetCalories: number
+  exactTargetCalories?: number
+  targetAdjustedToBmr?: boolean
+  macroDistribution: MacroDistribution
+}
+
 export interface HealthProfile {
   gender: Gender
   age: number
@@ -40,7 +57,10 @@ export interface HealthProfile {
   tdee?: number
   targetCalories?: number
   targetAdjustedToBmr?: boolean
+  safetyWarning?: string | null
+  exactMetrics?: ExactHealthMetrics
   macroDistribution?: MacroDistribution
+  pendingGoalChange?: PendingGoalChange
   version?: number
   calculatedAt?: Date
 }

@@ -8,6 +8,7 @@ import User, { HealthProfile } from '~/models/schemas/User.schema'
 import { MealSlot, NutritionSnapshot, toLocalDate } from '~/models/schemas/common'
 import { calculateHealthMetrics } from '~/utils/health'
 import databaseService from '~/services/database.services'
+import settingsService from '~/services/settings.services'
 
 type CaloriesPayload = {
   date: string | Date
@@ -166,18 +167,131 @@ class TrackingService {
     })
   }
 
-  async updateWeight(userId: string, payload: { date: string; weightKg: number }) {
+  private detectAbnormalWeightChange(
+    logs: Array<{ date: string; weightKg?: number }>,
+    targetDate: string,
+    newWeightKg: number
+  ) {
+    const prior = logs
+      .filter((entry) => entry.date < targetDate && typeof entry.weightKg === 'number')
+      .sort((a, b) => a.date.localeCompare(b.date))
+    if (!prior.length) return null
+
+    const targetMs = Date.parse(`${targetDate}T00:00:00Z`)
+    const reasons: string[] = []
+    let flaggedRef: { date: string; weightKg: number; diffKg: number; percentDiff: number; daysDiff: number } | null =
+      null
+
+    for (let i = prior.length - 1; i >= 0; i--) {
+      const ref = prior[i]
+      const daysDiff = Math.round((targetMs - Date.parse(`${ref.date}T00:00:00Z`)) / 86400000)
+      if (daysDiff <= 0 || daysDiff > 30) continue
+      const diffKg = Math.abs(newWeightKg - ref.weightKg!)
+      const percentDiff = ref.weightKg! > 0 ? (diffKg / ref.weightKg!) * 100 : 0
+
+      if (daysDiff <= 7 && percentDiff > 5) {
+        reasons.push(`Thay đổi ${percentDiff.toFixed(1)}% (>5%) trong ${daysDiff} ngày`)
+      }
+      if (daysDiff <= 7 && diffKg > 3) {
+        reasons.push(`Thay đổi ${diffKg.toFixed(1)} kg (>3 kg) trong ${daysDiff} ngày`)
+      }
+      if (daysDiff <= 30 && diffKg > 10) {
+        reasons.push(`Thay đổi ${diffKg.toFixed(1)} kg (>10 kg) trong ${daysDiff} ngày`)
+      }
+
+      if (reasons.length > 0 && !flaggedRef) {
+        flaggedRef = {
+          date: ref.date,
+          weightKg: ref.weightKg!,
+          diffKg: Math.round(diffKg * 10) / 10,
+          percentDiff: Math.round(percentDiff * 10) / 10,
+          daysDiff
+        }
+        break
+      }
+    }
+
+    if (!flaggedRef) return null
+    return {
+      code: 'ABNORMAL_WEIGHT_CHANGE',
+      message: `Biến động cân nặng bất thường (${flaggedRef.diffKg} kg / ${flaggedRef.percentDiff}% so với ngày ${flaggedRef.date}). Vui lòng xác nhận nếu số liệu chính xác.`,
+      referenceDate: flaggedRef.date,
+      referenceWeightKg: flaggedRef.weightKg,
+      diffKg: flaggedRef.diffKg,
+      percentDiff: flaggedRef.percentDiff,
+      daysDiff: flaggedRef.daysDiff,
+      reasons: [...new Set(reasons)]
+    }
+  }
+
+  private computeLinearTrend(points: Array<{ date: string; weightKg: number }>) {
+    if (points.length < 2) return null
+    const startMs = Date.parse(`${points[0].date}T00:00:00Z`)
+    const xs = points.map((p) => (Date.parse(`${p.date}T00:00:00Z`) - startMs) / 86400000)
+    const ys = points.map((p) => p.weightKg)
+    const n = xs.length
+    const meanX = xs.reduce((s, x) => s + x, 0) / n
+    const meanY = ys.reduce((s, y) => s + y, 0) / n
+    let num = 0
+    let den = 0
+    for (let i = 0; i < n; i++) {
+      num += (xs[i] - meanX) * (ys[i] - meanY)
+      den += (xs[i] - meanX) ** 2
+    }
+    const slope = den === 0 ? 0 : num / den
+    const intercept = meanY - slope * meanX
+    return xs.map((x) => Math.round((intercept + slope * x) * 10) / 10)
+  }
+
+  async updateWeight(
+    userId: string,
+    payload: { date: string; weightKg: number; note?: string; confirmAbnormalChange?: boolean }
+  ) {
     const date = this.normalizeDate(payload.date)
     const weightKg = Number(payload.weightKg)
     if (!Number.isFinite(weightKg) || weightKg < 25 || weightKg > 300) {
-      throw new ErrorWithStatus({ message: 'Cân nặng phải từ 25 đến 300 kg', status: HTTP_STATUS.BAD_REQUEST })
+      throw new ErrorWithStatus({
+        message: 'Cân nặng phải từ 25 đến 300 kg (25–300 kg)',
+        status: HTTP_STATUS.UNPROCESSABLE_ENTITY
+      })
     }
+    const note = typeof payload.note === 'string' ? payload.note.trim().slice(0, 300) : undefined
+
+    const existingLogs = await databaseService.dailyHealthLogs
+      .find({ userId: new ObjectId(userId), weightKg: { $exists: true } }, { projection: { date: 1, weightKg: 1 } })
+      .sort({ date: 1 })
+      .toArray()
+
+    const abnormalWarning = this.detectAbnormalWeightChange(existingLogs, date, weightKg)
+    if (abnormalWarning && payload.confirmAbnormalChange !== true) {
+      throw Object.assign(
+        new ErrorWithStatus({
+          message: abnormalWarning.message,
+          status: HTTP_STATUS.CONFLICT
+        }),
+        {
+          requiresConfirmation: true,
+          warning: abnormalWarning
+        }
+      )
+    }
+
+    let updatedProfile: HealthProfile | undefined
+    let updatedMetrics: ReturnType<typeof calculateHealthMetrics> | undefined
+
     await databaseService.withTransaction(async (session) => {
       const user = await this.getUserOrThrow(userId, session)
       await this.ensureDay(user, date, session)
       await databaseService.dailyHealthLogs.updateOne(
         { userId: user._id!, date },
-        { $set: { weightKg, weightRecordedAt: new Date() }, $currentDate: { updatedAt: true } },
+        {
+          $set: {
+            weightKg,
+            weightRecordedAt: new Date(),
+            ...(note !== undefined ? { weightNote: note } : {})
+          },
+          $currentDate: { updatedAt: true }
+        },
         { session }
       )
       // Sửa số cân của ngày cũ không được thay cân hiện tại của hồ sơ.
@@ -185,23 +299,54 @@ class TrackingService {
         { userId: user._id!, date: { $gt: date }, weightKg: { $exists: true } },
         { session }
       )
-      if (!user.healthProfile || newerWeight) return
+      if (!user.healthProfile || newerWeight) {
+        updatedProfile = user.healthProfile
+        return
+      }
+
+      const healthConfig = await settingsService.getHealthConfig(session)
+      const todayVN = this.normalizeDate(new Date())
+      let activeProfile = { ...user.healthProfile }
+      if (activeProfile.pendingGoalChange && todayVN >= activeProfile.pendingGoalChange.effectiveFromDate) {
+        activeProfile.goal = activeProfile.pendingGoalChange.goal
+        delete activeProfile.pendingGoalChange
+      }
+
+      const metrics = calculateHealthMetrics({ ...activeProfile, weightKg }, healthConfig)
+      let pendingGoalChange = activeProfile.pendingGoalChange
+      if (pendingGoalChange) {
+        const pendingMetrics = calculateHealthMetrics(
+          { ...activeProfile, weightKg, goal: pendingGoalChange.goal },
+          healthConfig
+        )
+        pendingGoalChange = {
+          ...pendingGoalChange,
+          targetCalories: pendingMetrics.targetCalories,
+          exactTargetCalories: pendingMetrics.exactMetrics.targetCalories,
+          targetAdjustedToBmr: pendingMetrics.targetAdjustedToBmr,
+          macroDistribution: pendingMetrics.macroDistribution
+        }
+      }
+
       const profile: HealthProfile = {
-        ...user.healthProfile,
+        ...activeProfile,
         weightKg,
-        ...calculateHealthMetrics({ ...user.healthProfile, weightKg }),
-        version: (user.healthProfile.version || 0) + 1,
+        ...metrics,
+        ...(pendingGoalChange ? { pendingGoalChange } : {}),
+        version: (activeProfile.version || 0) + 1,
         calculatedAt: new Date()
       }
+      updatedProfile = profile
+      updatedMetrics = metrics
+
       await databaseService.users.updateOne(
         { _id: user._id },
         { $set: { healthProfile: profile }, $currentDate: { updated_at: true } },
         { session }
       )
-      const changedDate = this.normalizeDate(new Date())
-      await this.ensureDay(user, changedDate, session)
+      await this.ensureDay(user, todayVN, session)
       await databaseService.dailyHealthLogs.updateOne(
-        { userId: user._id!, date: changedDate },
+        { userId: user._id!, date: todayVN },
         {
           $set: { targetSnapshot: { calories: profile.targetCalories!, nutrition: profile.macroDistribution } },
           $push: { profileChanges: { changedAt: new Date(), reason: 'WeightUpdate', profileSnapshot: profile } },
@@ -210,16 +355,73 @@ class TrackingService {
         { session }
       )
     })
-    return { date, weightKg }
+    return {
+      date,
+      weightKg,
+      ...(note !== undefined ? { note } : {}),
+      ...(updatedProfile ? { profile: updatedProfile } : {}),
+      ...(updatedMetrics ? { metrics: updatedMetrics, safetyWarning: updatedMetrics.safetyWarning } : {})
+    }
   }
 
-  async getWeightHistory(userId: string) {
-    await this.getUserOrThrow(userId)
+  async getWeightHistory(userId: string, range?: '30d' | '3m' | 'all') {
+    const user = await this.getUserOrThrow(userId)
     const days = await databaseService.dailyHealthLogs
-      .find({ userId: new ObjectId(userId), weightKg: { $exists: true } }, { projection: { date: 1, weightKg: 1 } })
+      .find(
+        { userId: new ObjectId(userId), weightKg: { $exists: true } },
+        { projection: { date: 1, weightKg: 1, weightNote: 1 } }
+      )
       .sort({ date: 1 })
       .toArray()
-    return days.map((day) => ({ date: day.date, weightKg: day.weightKg }))
+
+    const mapped = days
+      .filter((day): day is typeof day & { weightKg: number } => typeof day.weightKg === 'number')
+      .map((day) => ({
+        date: day.date,
+        weightKg: day.weightKg,
+        note: day.weightNote || ''
+      }))
+
+    if (!range) {
+      return mapped
+    }
+
+    const today = this.normalizeDate(new Date())
+    const [y, m, d] = today.split('-').map(Number)
+    let fromDate: string | null = null
+    if (range === '30d') {
+      fromDate = toLocalDate(new Date(Date.UTC(y, m - 1, d - 29, 12, 0, 0)))
+    } else if (range === '3m') {
+      fromDate = toLocalDate(new Date(Date.UTC(y, m - 1, d - 89, 12, 0, 0)))
+    }
+
+    const filtered = fromDate ? mapped.filter((item) => item.date >= fromDate!) : mapped
+    const trend = this.computeLinearTrend(filtered)
+    const series = filtered.map((item, idx) => ({
+      ...item,
+      ...(trend ? { trendWeightKg: trend[idx] } : {})
+    }))
+
+    const profile = user.healthProfile
+    return {
+      range,
+      series,
+      currentWeight: profile?.weightKg ?? mapped[mapped.length - 1]?.weightKg ?? null,
+      targetWeight: profile?.targetWeightKg ?? null,
+      goal: profile?.goal ?? null,
+      metrics: profile
+        ? {
+            bmr: profile.bmr,
+            tdee: profile.tdee,
+            targetCalories: profile.targetCalories,
+            targetAdjustedToBmr: profile.targetAdjustedToBmr,
+            safetyWarning: profile.safetyWarning ?? null,
+            exactMetrics: profile.exactMetrics,
+            macroDistribution: profile.macroDistribution,
+            pendingGoalChange: profile.pendingGoalChange ?? null
+          }
+        : null
+    }
   }
 
   async getDailyCalories(userId: string) {

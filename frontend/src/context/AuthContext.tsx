@@ -28,6 +28,21 @@ export interface HealthProfileHistoryItem {
   profileSnapshot: Partial<UserHealthProfile>;
 }
 
+export interface PendingGoalChange {
+  goal: 'LoseFat' | 'GainMuscle' | 'MaintainWeight';
+  effectiveFromDate: string;
+  effectiveEndDate: string;
+  requestedAt: string | Date;
+  targetCalories: number;
+  exactTargetCalories?: number;
+  targetAdjustedToBmr?: boolean;
+  macroDistribution?: {
+    protein: number;
+    carb: number;
+    fat: number;
+  };
+}
+
 export interface UserHealthProfile {
   gender: 'Male' | 'Female';
   age: number;
@@ -42,11 +57,18 @@ export interface UserHealthProfile {
   tdee?: number;
   targetCalories?: number;
   targetAdjustedToBmr?: boolean;
+  safetyWarning?: string | null;
+  exactMetrics?: {
+    bmr: number;
+    tdee: number;
+    targetCalories: number;
+  };
   macroDistribution?: {
     protein: number;
     carb: number;
     fat: number;
   };
+  pendingGoalChange?: PendingGoalChange;
   version?: number;
   calculatedAt?: string | Date;
   history?: HealthProfileHistoryItem[];

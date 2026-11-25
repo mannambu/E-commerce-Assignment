@@ -30,6 +30,7 @@ export default interface DailyHealthLog {
   date: LocalDate
   weightKg?: number
   weightRecordedAt?: Date
+  weightNote?: string
   targetSnapshot: { calories: number; nutrition?: NutritionSnapshot }
   meals: ConsumedMeal[]
   profileChanges: HealthProfileChange[]

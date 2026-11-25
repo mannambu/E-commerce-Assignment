@@ -36,7 +36,8 @@ import emailService from './email.services'
 import { pendingNotificationEmail } from '~/utils/notification-email'
 import { signToken, verifyToken } from '~/utils/jwt'
 import trackingService from './tracking.services'
-import { calculateHealthMetrics } from '~/utils/health'
+import settingsService from './settings.services'
+import { calculateHealthMetrics, getCalendarWeekBoundsVN } from '~/utils/health'
 import { toLocalDate } from '~/models/schemas/common'
 import { SignOptions } from 'jsonwebtoken'
 
@@ -874,26 +875,92 @@ class UsersService {
       age: number
       heightCm: number
       weightKg: number
+      targetWeightKg?: number
       activityLevel: ActivityLevel
       goal: HealthGoal
       allergies?: string[]
     }
   ) {
     const allergies = this.normalizeRules(payload.allergies)
-    const metrics = calculateHealthMetrics(payload)
+    const existing = await databaseService.users.findOne(
+      { _id: new ObjectId(user_id) },
+      { projection: { healthProfile: 1 } }
+    )
+    const healthConfig = await settingsService.getHealthConfig()
+    const week = getCalendarWeekBoundsVN()
+    const existingProfile = existing?.healthProfile
+    const hasGoalChange = Boolean(existingProfile && existingProfile.goal !== payload.goal)
 
-    const healthProfile: HealthProfile = {
-      ...payload,
-      allergies,
-      ...metrics
+    let activeWeeklyOrder = false
+    if (hasGoalChange) {
+      const found = await databaseService.orders.findOne(
+        {
+          userId: new ObjectId(user_id),
+          packageType: 'WEEKLY_7D',
+          status: { $nin: ['Cancelled', 'Rejected', 'Completed'] },
+          'deliveries.date': { $gte: week.weekStart, $lte: week.weekEnd }
+        },
+        { projection: { _id: 1 } }
+      )
+      activeWeeklyOrder = Boolean(found)
     }
 
-    await trackingService.saveHealthProfile(user_id, healthProfile, 'ProfileUpdate')
+    const shouldScheduleNextWeek = hasGoalChange && (week.dayOfWeek > 1 || activeWeeklyOrder)
+
+    const effectiveGoal = shouldScheduleNextWeek ? existingProfile!.goal : payload.goal
+    const metrics = calculateHealthMetrics({ ...payload, goal: effectiveGoal }, healthConfig)
+
+    let pendingGoalChange = existingProfile?.pendingGoalChange
+    if (shouldScheduleNextWeek) {
+      const pendingMetrics = calculateHealthMetrics(payload, healthConfig)
+      pendingGoalChange = {
+        goal: payload.goal,
+        effectiveFromDate: week.nextWeekStart,
+        effectiveEndDate: week.nextWeekEnd,
+        requestedAt: new Date(),
+        targetCalories: pendingMetrics.targetCalories,
+        exactTargetCalories: pendingMetrics.exactMetrics.targetCalories,
+        targetAdjustedToBmr: pendingMetrics.targetAdjustedToBmr,
+        macroDistribution: pendingMetrics.macroDistribution
+      }
+    } else if (existingProfile && existingProfile.goal === payload.goal) {
+      // Keep any pending goal change only if it's still for a future week and goal wasn't reverted to it
+      if (pendingGoalChange && (pendingGoalChange.goal === payload.goal || week.today >= pendingGoalChange.effectiveFromDate)) {
+        pendingGoalChange = undefined
+      }
+    } else {
+      pendingGoalChange = undefined
+    }
+
+    const targetWeightKg = payload.targetWeightKg ?? existingProfile?.targetWeightKg
+    const healthProfile: HealthProfile = {
+      gender: payload.gender,
+      age: payload.age,
+      heightCm: payload.heightCm,
+      weightKg: payload.weightKg,
+      ...(targetWeightKg !== undefined ? { targetWeightKg } : {}),
+      activityLevel: payload.activityLevel,
+      goal: effectiveGoal,
+      allergies,
+      ...metrics,
+      ...(pendingGoalChange ? { pendingGoalChange } : {})
+    }
+
+    await trackingService.saveHealthProfile(user_id, healthProfile, existingProfile ? 'ProfileUpdate' : 'InitialSurvey')
     const updated = await databaseService.users.findOne({ _id: new ObjectId(user_id) })
 
     return {
       profile: updated?.healthProfile,
-      metrics
+      metrics,
+      goalChangeScheduled: shouldScheduleNextWeek,
+      ...(shouldScheduleNextWeek
+        ? {
+            pendingGoalChange,
+            effectiveFromDate: week.nextWeekStart,
+            effectiveRange: { from: week.nextWeekStart, to: week.nextWeekEnd },
+            scheduleNotice: `Thay đổi mục tiêu giữa tuần đã được lên lịch áp dụng từ chu kỳ tuần tới (${week.nextWeekStart} – ${week.nextWeekEnd}). Đơn hàng và thực đơn tuần hiện tại được giữ nguyên.`
+          }
+        : {})
     }
   }
 
@@ -910,6 +977,26 @@ class UsersService {
       })
     }
 
+    let currentProfile = user.healthProfile
+    const todayVN = toLocalDate(new Date())
+    if (currentProfile.pendingGoalChange && todayVN >= currentProfile.pendingGoalChange.effectiveFromDate) {
+      const healthConfig = await settingsService.getHealthConfig()
+      const promotedGoal = currentProfile.pendingGoalChange.goal
+      const metrics = calculateHealthMetrics({ ...currentProfile, goal: promotedGoal }, healthConfig)
+      const { pendingGoalChange: _cleared, ...rest } = currentProfile
+      currentProfile = {
+        ...rest,
+        goal: promotedGoal,
+        ...metrics,
+        version: (currentProfile.version || 0) + 1,
+        calculatedAt: new Date()
+      }
+      await databaseService.users.updateOne(
+        { _id: new ObjectId(user_id) },
+        { $set: { healthProfile: currentProfile }, $currentDate: { updated_at: true } }
+      )
+    }
+
     const logs = await databaseService.dailyHealthLogs
       .find(
         { userId: new ObjectId(user_id), 'profileChanges.0': { $exists: true } },
@@ -922,7 +1009,7 @@ class UsersService {
       .sort((a, b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime())
 
     return {
-      ...user.healthProfile,
+      ...currentProfile,
       history
     }
   }
@@ -967,9 +1054,6 @@ class UsersService {
       })
     }
 
-    const targetCalories =
-      user.healthProfile.targetCalories || calculateHealthMetrics(user.healthProfile).targetCalories
-
     const now = new Date()
     const todayVN = toLocalDate(now)
     const [y, m, d] = todayVN.split('-').map(Number)
@@ -979,6 +1063,14 @@ class UsersService {
     // Gói tuần 7 ngày (COMBO): bếp chốt lúc 20:00 ngày hôm trước, nên nếu trước 20:00 VN thì bắt đầu từ ngày mai, nếu sau 20:00 VN thì ngày kia
     const vnHour = (now.getUTCHours() + 7) % 24
     const startOffset = days === 1 ? 0 : vnHour < 20 ? 1 : 2
+    const firstPlanDate = toLocalDate(new Date(Date.UTC(y, m - 1, d + startOffset, 12, 0, 0)))
+
+    const pendingGoal = user.healthProfile.pendingGoalChange
+    const usePendingGoal = Boolean(pendingGoal && firstPlanDate >= pendingGoal.effectiveFromDate)
+
+    const targetCalories = usePendingGoal
+      ? pendingGoal!.targetCalories
+      : user.healthProfile.targetCalories || calculateHealthMetrics(user.healthProfile).targetCalories
 
     const weeklyUsed = new Set<string>()
 
