@@ -7,6 +7,7 @@ export function startInventoryJob() {
     running = true
     try {
       await inventory.releaseExpiredHolds()
+      await inventory.cancelOverduePendingOrders()
     } catch (error) {
       console.error('Quét giữ kho hết hạn thất bại', error)
     } finally {

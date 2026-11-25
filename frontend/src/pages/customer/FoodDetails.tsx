@@ -23,8 +23,16 @@ import { useAuth } from '@/context/AuthContext';
 
 type UserOrder = {
   status?: string;
+  deliveries?: Array<{
+    status?: string;
+    items?: Array<{
+      foodId?: string;
+      itemId?: string;
+    }>;
+  }>;
   items?: Array<{
     itemId?: string;
+    foodId?: string;
   }>;
 };
 
@@ -72,9 +80,13 @@ export default function FoodDetails() {
         const orders = Array.isArray(res.data?.result) ? (res.data.result as UserOrder[]) : [];
 
         const eligible = orders.some((order) => {
+          const deliveries = Array.isArray(order.deliveries) ? order.deliveries : [];
+          if (deliveries.some((del) => del.status === 'Completed' && (del.items || []).some((it) => String(it.foodId || it.itemId || '') === String(id)))) {
+            return true;
+          }
           if (order.status !== 'Completed') return false;
           const items = Array.isArray(order.items) ? order.items : [];
-          return items.some((item) => String(item.itemId || '') === String(id));
+          return items.some((item) => String(item.foodId || item.itemId || '') === String(id));
         });
 
         setCanReviewFood(eligible);

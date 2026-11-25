@@ -1,6 +1,6 @@
 # Báo cáo COD — cách kiểm tra
 
-Backend triển khai FR-FIN-001/002/004 cho COD. Manager và Admin Active được đọc; Customer, Kitchen và Delivery bị từ chối. Chưa triển khai Excel (FR-FIN-003), cổng thanh toán hoặc giao diện.
+Backend triển khai FR-FIN-001/002/003/004 cho COD (chỉ đọc, kèm xuất Excel `.xlsx` bất đồng bộ qua `exceljs` và giao diện WF-25). Manager và Admin Active được đọc/xuất; Customer, Kitchen và Delivery bị từ chối (403).
 
 ## Quy tắc đã chốt
 
@@ -25,8 +25,11 @@ Gửi Bearer access token, `from`/`to` dạng `YYYY-MM-DD`, bao gồm cả hai n
 
 | API | Kết quả trong `result` |
 | --- | --- |
-| `GET /workspace/finance/summary?from=2026-10-01&to=2026-10-02` | `period`, `summary`, `daily`, `byFood`, `deliveryRows`, `warnings` |
+| `GET /workspace/finance/summary?from=2026-10-01&to=2026-10-02` | `period`, `readOnly`, `hasEstimatedCost`, `hasDiscrepancy`, `summary`, `daily`, `byFood`, `deliveryRows`, `warnings` |
 | `GET /workspace/finance/deliveries?from=2026-10-01&to=2026-10-02&page=1&limit=20` | `period`, `items`, `page`, `limit`, `total`, `warnings` |
+| `POST /workspace/finance/export` (`from`, `to`) | Trả `202` với `jobId`, `status`, `fileName`, `statusUrl`, `downloadUrl` |
+| `GET /workspace/finance/export/:jobId` | Trạng thái tác vụ (`Pending`/`Processing`/`Completed`/`Failed`, `ready`) |
+| `GET /workspace/finance/export/:jobId/download` | Tải nhị phân `.xlsx` nhiều sheet (`Tong quan`, `Theo ngay`, `Theo mon an`, `Chi tiet don COD`) |
 
 Danh sách lấy ngày giao có lịch giao, hoàn tất hoặc giao dịch thành công trong kỳ; không phải danh sách toàn bộ công nợ tồn từ mọi kỳ trước. Mỗi dòng có mã đơn, khách, ngày giao, `currentStatus`, ngày hoàn tất/ghi nhận, số phải thu, đã thu/hoàn đến cuối kỳ và chênh lệch. `balanceAsOfEnd > 0` là còn thiếu, `< 0` là thu thừa. `currentStatus` là trạng thái hiện tại; các trường `AsOfEnd` chỉ tính tiền trước cuối kỳ đã chọn.
 

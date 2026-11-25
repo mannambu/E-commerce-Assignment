@@ -52,7 +52,13 @@ export function buildCODFinance(orders: Order[], transactions: Transaction[], ra
     recognizedDeliveryCount: 0,
     estimatedCostDeliveryCount: 0
   })
-  const summary = { ...totals(), recognizedOrderCount: 0 }
+  const summary = {
+    ...totals(),
+    recognizedOrderCount: 0,
+    estimatedCostItemCount: 0,
+    codDiscrepancyCount: 0,
+    codDiscrepancyAmount: 0
+  }
   const days = new Map<string, ReturnType<typeof totals>>()
   for (let time = range.start.getTime(); time < range.end.getTime(); time += 86400000)
     days.set(toLocalDate(new Date(time)), totals())
@@ -172,6 +178,19 @@ export function buildCODFinance(orders: Order[], transactions: Transaction[], ra
       }
       const estimatedCost = lines.some((line) => line.estimated)
       const legacyCostEstimate = lines.some((line) => line.legacy)
+      const codDifference = day.deliveryResult?.codDifference ?? 0
+      const balanceAsOfEnd = safe(expected - collected + refunded)
+      const hasDiscrepancy = codDifference !== 0 || (day.status === 'Completed' && balanceAsOfEnd !== 0)
+      if (estimatedCost) {
+        summary.estimatedCostItemCount = safe(
+          summary.estimatedCostItemCount + lines.filter((line) => line.estimated).length
+        )
+      }
+      if (hasDiscrepancy) {
+        summary.codDiscrepancyCount = safe(summary.codDiscrepancyCount + 1)
+        const diffMagnitude = Math.abs(codDifference !== 0 ? codDifference : balanceAsOfEnd)
+        summary.codDiscrepancyAmount = safe(summary.codDiscrepancyAmount + diffMagnitude)
+      }
       if (day.status === 'Completed' && !completedAt)
         warnings.push({ orderId: String(order._id), deliveryId: String(day._id), code: 'MISSING_COMPLETION_TIME' })
       const recognizedInRange = Boolean(recognizedAt && inside(recognizedAt))
@@ -215,10 +234,13 @@ export function buildCODFinance(orders: Order[], transactions: Transaction[], ra
         expectedAmount: expected,
         collectedAsOfEnd: collected,
         refundedAsOfEnd: refunded,
-        balanceAsOfEnd: safe(expected - collected + refunded),
+        balanceAsOfEnd,
+        codDifference,
+        hasDiscrepancy,
         cashCollected: receivedInRange,
         cashRefunded: refundedInRange,
         foodRevenue: recognizedInRange ? day.subtotal : 0,
+        shippingRevenue: recognizedInRange ? day.shipping.totalFee : 0,
         cost: recognizedInRange ? cost : 0,
         grossProfit: recognizedInRange ? safe(day.subtotal - cost) : 0,
         estimatedCost,
@@ -248,6 +270,9 @@ export function buildCODFinance(orders: Order[], transactions: Transaction[], ra
   )
   return {
     period: { from: range.from, to: range.to, timezone: range.timezone },
+    readOnly: true as const,
+    hasEstimatedCost: summary.estimatedCostDeliveryCount > 0,
+    hasDiscrepancy: summary.codDiscrepancyCount > 0,
     summary,
     daily: [...days].map(([date, totals]) => ({ date, ...totals })),
     byFood: [...foods.values()].sort((a, b) => a.foodId.localeCompare(b.foodId)),

@@ -20,6 +20,14 @@ export const shipperStatusValidator = validate(
         errorMessage: 'Tiền thực thu phải là số nguyên VND không âm'
       }
     },
+    actualCodCollected: {
+      in: ['body'],
+      optional: true,
+      custom: {
+        options: (value) => Number.isSafeInteger(value) && value >= 0,
+        errorMessage: 'Tiền thực thu phải là số nguyên VND không âm'
+      }
+    },
     reason: {
       in: ['body'],
       optional: true,

@@ -16,28 +16,33 @@ function fail(status: number, message: string): never {
 
 class ShipperService {
   async updateStatus(actorId: string, orderId: string, deliveryId: string, payload: ShipperStatusReqBody) {
+    const normalizedPayload: ShipperStatusReqBody = {
+      ...payload,
+      codCollectedAmount: payload.codCollectedAmount ?? payload.actualCodCollected
+    }
     if (
       ![actorId, orderId, deliveryId].every((id) => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id)) ||
-      !Number.isSafeInteger(payload.version) ||
-      payload.version < 0 ||
-      !['Delivering', 'Completed', 'Failed'].includes(payload.status)
+      !Number.isSafeInteger(normalizedPayload.version) ||
+      normalizedPayload.version < 0 ||
+      !['Delivering', 'Completed', 'Failed'].includes(normalizedPayload.status)
     ) {
       fail(400, 'ID, version hoặc trạng thái không hợp lệ')
     }
     if (
-      payload.codCollectedAmount !== undefined &&
-      (!Number.isSafeInteger(payload.codCollectedAmount) || payload.codCollectedAmount < 0)
+      normalizedPayload.codCollectedAmount !== undefined &&
+      (!Number.isSafeInteger(normalizedPayload.codCollectedAmount) || normalizedPayload.codCollectedAmount < 0)
     )
       fail(400, 'COD thực thu phải là số nguyên VND không âm')
     if (
-      payload.status === 'Failed' &&
-      (typeof payload.reason !== 'string' ||
-        !payload.reason.trim() ||
-        payload.reason.trim().length > 500 ||
-        (payload.evidenceUrls !== undefined && !validEvidenceUrls(payload.evidenceUrls)))
+      normalizedPayload.status === 'Failed' &&
+      (typeof normalizedPayload.reason !== 'string' ||
+        !normalizedPayload.reason.trim() ||
+        normalizedPayload.reason.trim().length > 500 ||
+        (normalizedPayload.evidenceUrls !== undefined && !validEvidenceUrls(normalizedPayload.evidenceUrls)))
     ) {
       fail(400, 'Giao thất bại cần lý do 1–500 ký tự; ảnh tùy chọn, tối đa 10 URL HTTPS hợp lệ')
     }
+    payload = normalizedPayload
     return database.withTransaction(async (session) => {
       const actor = await database.users.findOne(
         { _id: new ObjectId(actorId), role: UserRole.DELIVERY, account_status: AccountStatus.ACTIVE },

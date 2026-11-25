@@ -66,9 +66,19 @@ class WeeklyOrdersService {
 
   describeOrder(source: Order) {
     const order = withoutOrderCosts(source)
-    if (order.packageType !== 'WEEKLY_7D') return order
+    const deliverySummary = {
+      totalDays: order.deliveries.length,
+      deliveredDays: order.deliveries.filter((day) => day.status === 'Completed').length,
+      cancelledDays: order.deliveries.filter((day) => ['Cancelled', 'Rejected'].includes(day.status)).length,
+      failedDays: order.deliveries.filter((day) => day.status === 'Failed').length,
+      pendingDays: order.deliveries.filter(
+        (day) => !['Completed', 'Cancelled', 'Rejected', 'Failed'].includes(day.status)
+      ).length
+    }
+    if (order.packageType !== 'WEEKLY_7D') return { ...order, deliverySummary }
     return {
       ...order,
+      deliverySummary,
       amounts: this.getAmounts(order),
       waivedShippingFee: order.deliveries.reduce((sum, day) => sum + day.waivedShippingFee, 0),
       deliveries: order.deliveries.map((day) => ({

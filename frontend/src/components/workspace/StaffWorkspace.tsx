@@ -11,6 +11,12 @@ import api from '@/services/api';
 
 const labels: Record<StaffStatus, string> = { Cooking: 'Bắt đầu nấu', Ready: 'Hoàn tất chế biến', Delivering: 'Nhận hàng và xuất phát', Completed: 'Giao thành công', Failed: 'Giao thất bại' };
 const meals: Record<string, string> = { Breakfast: 'Sáng', Lunch: 'Trưa', Dinner: 'Tối', Snack: 'Bữa phụ' };
+const FAILED_REASONS = [
+  'Khách không nghe máy / vắng mặt tại điểm giao',
+  'Sai địa chỉ hoặc không tìm thấy địa điểm giao',
+  'Thức ăn bị hư hỏng / đổ vỡ khi vận chuyển',
+  'Khách từ chối nhận hàng / hủy ngay khi giao'
+] as const;
 const field = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm';
 const emptyForm = { amount: '', reason: '', evidence: '' };
 
@@ -120,10 +126,37 @@ export default function StaffWorkspace({ role }: { role: StaffRole }) {
             <div className="flex flex-wrap gap-2">{staffActions(role, task).map(next => <Button key={next} size="sm" variant="outline" disabled={locked} onClick={() => choose(task, next)} className={next === 'Failed' ? 'text-red-600' : textAccent}>{labels[next]}</Button>)}</div>
             {action?.task.deliveryId === task.deliveryId && action.task.orderId === task.orderId && <form onSubmit={submit} className="border-t border-slate-200 pt-4 space-y-3">
               <h3 className="font-bold text-sm">Xác nhận: {labels[action.status]}</h3>
-              {action.status === 'Completed' && task.paymentMethod === 'COD' && <label className="block text-sm space-y-2">Số tiền thực thu (VND)<input required type="number" min={0} step={1} value={form.amount} disabled={locked} onChange={event => setForm({ ...form, amount: event.target.value })} className={field} /><span className="block text-xs text-slate-500">Nhập đúng số đã thu, kể cả 0. Thu thiếu/thừa sẽ chuyển quản lý đối soát.</span></label>}
+              {action.status === 'Completed' && task.paymentMethod === 'COD' && (
+                <label className="block text-sm space-y-2">
+                  Số tiền thực thu (VND)
+                  <input required type="number" min={0} step={1} value={form.amount} disabled={locked} onChange={event => setForm({ ...form, amount: event.target.value })} className={field} />
+                  <span className="block text-xs text-slate-500">Nhập đúng số đã thu, kể cả 0. Thu thiếu/thừa sẽ chuyển quản lý đối soát.</span>
+                  {form.amount !== '' && Number(form.amount) === 0 && task.codExpectedAmount > 0 && (
+                    <span className="block rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-xs font-semibold text-amber-800">
+                      Cảnh báo: Bạn đang ghi nhận thu hộ 0đ cho đơn COD dự kiến thu {money(task.codExpectedAmount)}. Hệ thống sẽ đánh dấu chờ Quản lý đối soát công nợ.
+                    </span>
+                  )}
+                </label>
+              )}
               {action.status === 'Failed' && <>
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-bold text-slate-500">Chọn nhanh lý do:</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {FAILED_REASONS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        disabled={locked}
+                        onClick={() => setForm((prev) => ({ ...prev, reason: preset }))}
+                        className={'rounded-full px-2.5 py-1 text-[11px] font-semibold border transition ' + (form.reason === preset ? 'bg-red-50 border-red-300 text-red-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50')}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <label className="block text-sm space-y-2">Lý do thất bại<textarea required maxLength={500} rows={3} value={form.reason} disabled={locked} onChange={event => setForm({ ...form, reason: event.target.value })} className={field} /></label>
-                <label className="block text-sm space-y-2">Ảnh minh chứng (tùy chọn, mỗi dòng một URL HTTPS)<textarea rows={2} value={form.evidence} disabled={locked} onChange={event => setForm({ ...form, evidence: event.target.value })} className={field} /></label>
+                <label className="block text-sm space-y-2">Ảnh minh chứng (khuyến nghị khi hàng hỏng / vắng mặt, mỗi dòng một URL HTTPS)<textarea rows={2} value={form.evidence} disabled={locked} onChange={event => setForm({ ...form, evidence: event.target.value })} className={field} /></label>
                 <label className="block text-xs text-slate-600"><Upload size={14} className="inline mr-1" />{uploading ? 'Đang tải ảnh...' : 'Tải ảnh, tối đa 5 MB/ảnh và 10 ảnh'}<input type="file" accept="image/*" disabled={locked} onChange={upload} className="block w-full mt-2" /></label>
               </>}
               <p className="text-xs text-slate-500">Kiểm tra trước khi xác nhận. Kết quả đã chốt cần quản lý xử lý nếu có sai sót.</p>

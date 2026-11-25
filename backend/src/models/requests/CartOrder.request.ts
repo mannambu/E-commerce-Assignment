@@ -102,6 +102,7 @@ export interface ShipperStatusReqBody {
   status: 'Delivering' | 'Completed' | 'Failed'
   version: number
   codCollectedAmount?: number
+  actualCodCollected?: number
   reason?: string
   evidenceUrls?: string[]
 }
