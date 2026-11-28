@@ -225,7 +225,7 @@ export default function Revenue() {
             <div className="inline-flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-bold text-emerald-800">
               <ShieldCheck size={14} /> Chế độ chỉ đọc (Read-only) · Ghi nhận COD theo SRS v2.4
             </div>
-            <h2 className="text-xl font-black text-gray-900">Báo cáo Doanh thu, Giá vốn & Đối soát COD (WF-25)</h2>
+            <h2 className="text-xl font-black text-gray-900">Báo cáo Doanh thu, Giá vốn & Đối soát COD</h2>
             <p className="text-xs text-gray-500">
               Doanh thu món ăn chỉ ghi nhận khi lượt giao đạt trạng thái Hoàn tất và đã thu đủ COD. Phí giao hàng được tách riêng.
             </p>
@@ -554,7 +554,7 @@ export default function Revenue() {
   if (isManager) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col">
-        <Header title="Báo cáo tài chính COD (WF-25)" userRole="Quản lý vận hành" hideSearch />
+        <Header title="Báo cáo tài chính COD" userRole="Quản lý vận hành" hideSearch />
         <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-8">{content}</main>
       </div>
     );
@@ -564,7 +564,7 @@ export default function Revenue() {
     <div className="flex min-h-screen role-page-shell">
       <Sidebar role="admin" />
       <div className="flex-1 flex flex-col min-w-0">
-        <Header title="Báo cáo tài chính COD (WF-25)" userRole="Quản trị viên" hideSearch />
+        <Header title="Báo cáo tài chính COD" userRole="Quản trị viên" hideSearch />
         <main className="p-4 sm:p-8 space-y-6 min-w-0">{content}</main>
       </div>
     </div>
