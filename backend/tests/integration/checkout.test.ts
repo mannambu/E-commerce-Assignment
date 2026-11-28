@@ -104,6 +104,13 @@ test('checkout and inventory on an isolated MongoDB replica set', { timeout: 180
         const result = await orders.createOrder(f.userId, payload)
         assert.equal(JSON.stringify(result).includes('costPrice'), false)
         const saved = (await database.orders.findOne({ _id: result.orderId }))!
+        assert.deepEqual(saved.deliverySummary, {
+          totalDays: weekly ? 7 : 1,
+          deliveredDays: 0,
+          cancelledDays: 0,
+          failedDays: 0,
+          pendingDays: weekly ? 7 : 1
+        })
         for (const day of saved.deliveries) {
           assert.equal(day.items[0].costPrice, cost ?? 30000)
           assert.equal(day.items[0].costEstimated, cost === null)
@@ -161,7 +168,8 @@ test('checkout and inventory on an isolated MongoDB replica set', { timeout: 180
       const food = await database.foods.findOne({ _id: f.food._id })
       assert.equal(food!.stock, isWeekly ? 93 : 99)
       assert.equal(food!.reservedStock, 0)
-      assert.equal(await inventory.releaseExpiredHolds(new Date(Date.now() + 3600000)), 0)
+      assert.equal(await inventory.releaseExpiredHolds(new Date(Date.now() + 3 * 86400000)), 0)
+      assert.equal((await database.orders.findOne({ _id: result.orderId }))!.status, 'Pending')
     }
   })
 
@@ -392,8 +400,8 @@ test('checkout and inventory on an isolated MongoDB replica set', { timeout: 180
   await t.test('Admin cannot lower stock below held quantity or bypass payment through legacy endpoints', async () => {
     const f = await fixture()
     const created = await orders.createOrder(f.userId, f.payload)
-    await assert.rejects(foods.updateFood(String(f.food._id), { stock: 0 }), { status: 409 })
-    await foods.updateFood(String(f.food._id), { stock: 1 })
+    await assert.rejects(foods.updateFood(String(f.food._id), { stock: 0, expectedVersion: 0 }), { status: 409 })
+    await foods.updateFood(String(f.food._id), { stock: 1, expectedVersion: 0 })
     await assert.rejects(orders.updatePaymentStatus(String(f.admin._id), String(created.orderId), { status: 'Paid' }), {
       status: 400
     })

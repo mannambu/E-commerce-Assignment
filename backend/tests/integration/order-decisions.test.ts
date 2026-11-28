@@ -219,6 +219,8 @@ test('Manager decisions, refunds and payment expiry on a real replica set', { ti
       const updated = (await db.orders.findOne({ _id: f.order._id }))!
       assert.equal(updated.status, 'Rejected')
       assert.equal(updated.deliveries[0].status, 'Rejected')
+      assert.equal(updated.deliverySummary!.cancelledDays, updated.deliveries.length)
+      assert.equal(updated.deliverySummary!.deliveredDays, 0)
       assert.equal(updated.managerDecision!.reason, 'Kitchen overload')
       const food = (await db.foods.findOne({ _id: f.food._id }))!
       assert.equal(food.stock, 100)

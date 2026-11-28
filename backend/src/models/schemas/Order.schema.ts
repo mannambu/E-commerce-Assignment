@@ -166,6 +166,13 @@ export default interface Order {
   orderCode: string
   packageType: PackageType
   deliveries: DeliveryPeriod[] // One delivery for a day order; seven for a weekly order.
+  deliverySummary?: {
+    totalDays: number
+    deliveredDays: number
+    cancelledDays: number
+    failedDays: number
+    pendingDays: number
+  } // Stored atomically with deliveries; older orders are summarized when read.
   subtotal: number
   shippingFee: number
   grandTotal: number

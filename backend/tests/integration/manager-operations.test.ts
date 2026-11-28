@@ -297,6 +297,34 @@ test('Manager COD failures, retries, expiry and actual cash reconciliation', { t
     assert.equal((await stored(another.order))!.cancelledBy, 'System')
   })
 
+  await t.test('finishing the last Failed day persists the mixed package outcome and counters', async () => {
+    for (const delivered of [true, false]) {
+      const f = await fixture('Failed', 0, 7)
+      for (let i = 1; i < 7; i++) {
+        f.order.deliveries[i].status = i === 1 && delivered ? 'Completed' : 'Rejected'
+      }
+      await db.orders.updateOne({ _id: f.order._id }, { $set: { deliveries: f.order.deliveries, status: 'Failed' } })
+      const response = await api(`${f.path}/failure-resolution`, 'PATCH', {
+        action: 'Cancel',
+        version: 2,
+        reason: 'Không thể giao ngày cuối'
+      })
+      assert.equal(response.status, 200)
+      const order = (await stored(f.order))!
+      assert.equal(order.status, delivered ? 'Completed' : 'Rejected')
+      assert.deepEqual(order.deliverySummary, {
+        totalDays: 7,
+        deliveredDays: delivered ? 1 : 0,
+        cancelledDays: delivered ? 6 : 7,
+        failedDays: 0,
+        pendingDays: 0
+      })
+      assert.equal(order.deliveries[0].cancellation!.creditedAmount, 70000)
+      assert.equal(order.payment.paidAmount, 0)
+      assert.equal(await db.transactions.countDocuments({ orderId: order._id }), 0)
+    }
+  })
+
   await t.test('expiry scanner skips online/new failures and continues past inconsistent COD ledger', async () => {
     const bad = await fixture()
     const good = await fixture()

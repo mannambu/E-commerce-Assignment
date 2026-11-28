@@ -1,3 +1,4 @@
+import { summarizeDeliveries } from '~/utils/order-status'
 import { ObjectId } from 'mongodb'
 import { ErrorWithStatus } from '~/models/Errors'
 import { ManagerOrderDecisionReqBody } from '~/models/requests/CartOrder.request'
@@ -158,6 +159,7 @@ class OrderDecisionsService {
             status: order.status,
             statusHistory: order.statusHistory,
             deliveries: order.deliveries,
+            deliverySummary: summarizeDeliveries(order.deliveries),
             inventoryHold: order.inventoryHold,
             managerDecision: order.managerDecision,
             updatedAt: now

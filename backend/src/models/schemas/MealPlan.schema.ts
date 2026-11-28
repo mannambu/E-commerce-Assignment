@@ -15,6 +15,7 @@ export interface PlannedMeal {
 
 export interface MealPlanDay {
   date: LocalDate
+  targetCalories?: number
   meals: PlannedMeal[]
   // Tổng calo/macro tính từ meals khi trả API, tránh lưu hai nơi sau khi đổi món.
   approximate: boolean

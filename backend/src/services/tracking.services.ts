@@ -33,13 +33,56 @@ class TrackingService {
     }
   }
 
-  private async getUserOrThrow(userId: string, session?: ClientSession) {
+  private async getUserOrThrow(userId: string, session?: ClientSession): Promise<User> {
     const user = await databaseService.users.findOne(
       { _id: new ObjectId(userId) },
       { projection: { healthProfile: 1 }, session }
     )
     if (!user) throw new ErrorWithStatus({ message: USERS_MESSAGES.USER_NOT_FOUND, status: HTTP_STATUS.NOT_FOUND })
+    const pending = user.healthProfile?.pendingGoalChange
+    const today = toLocalDate(new Date())
+    if (pending && pending.effectiveFromDate <= today) {
+      if (!session) return databaseService.withTransaction((transaction) => this.getUserOrThrow(userId, transaction))
+      const profile: HealthProfile = {
+        ...user.healthProfile!,
+        goal: pending.goal,
+        ...calculateHealthMetrics(
+          { ...user.healthProfile!, goal: pending.goal },
+          await settingsService.getHealthConfig(session)
+        ),
+        version: (user.healthProfile!.version || 0) + 1,
+        calculatedAt: new Date()
+      }
+      delete profile.pendingGoalChange
+      await databaseService.users.updateOne(
+        { _id: user._id },
+        { $set: { healthProfile: profile }, $currentDate: { updated_at: true } },
+        { session }
+      )
+      user.healthProfile = profile
+      await this.ensureDay(user, today, session)
+      await databaseService.dailyHealthLogs.updateOne(
+        { userId: user._id, date: today },
+        {
+          $set: { targetSnapshot: { calories: profile.targetCalories!, nutrition: profile.macroDistribution } },
+          $push: {
+            profileChanges: {
+              changedAt: new Date(),
+              reason: 'GoalActivated',
+              effectiveFromDate: pending.effectiveFromDate,
+              profileSnapshot: profile
+            }
+          },
+          $currentDate: { updatedAt: true }
+        },
+        { session }
+      )
+    }
     return user
+  }
+
+  async getEffectiveHealthUser(userId: string) {
+    return this.getUserOrThrow(userId)
   }
 
   private async ensureDay(user: User, date: string, session?: ClientSession) {
@@ -306,11 +349,7 @@ class TrackingService {
 
       const healthConfig = await settingsService.getHealthConfig(session)
       const todayVN = this.normalizeDate(new Date())
-      let activeProfile = { ...user.healthProfile }
-      if (activeProfile.pendingGoalChange && todayVN >= activeProfile.pendingGoalChange.effectiveFromDate) {
-        activeProfile.goal = activeProfile.pendingGoalChange.goal
-        delete activeProfile.pendingGoalChange
-      }
+      const activeProfile = user.healthProfile
 
       const metrics = calculateHealthMetrics({ ...activeProfile, weightKg }, healthConfig)
       let pendingGoalChange = activeProfile.pendingGoalChange
@@ -433,15 +472,23 @@ class TrackingService {
       caloriesConsumed: day.meals.reduce((sum, meal) => sum + meal.caloriesConsumed, 0),
       entries: day.meals
     }))
-    return { targetCalories: user.healthProfile?.targetCalories || 0, history }
+    const pendingGoalChange = user.healthProfile?.pendingGoalChange || null
+    return {
+      targetCalories: user.healthProfile?.targetCalories || 0,
+      pendingGoalChange,
+      scheduleNotice: pendingGoalChange ? 'Mục tiêu mới sẽ bắt đầu áp dụng từ Thứ Hai tới' : null,
+      history
+    }
   }
 
   async getTodayCalories(userId: string) {
-    const { targetCalories, history } = await this.getDailyCalories(userId)
+    const { targetCalories, history, pendingGoalChange, scheduleNotice } = await this.getDailyCalories(userId)
     const date = this.normalizeDate(new Date())
     const today = history.find((day) => day.date === date)
     return {
       date,
+      pendingGoalChange,
+      scheduleNotice,
       targetCalories: today?.targetCalories ?? targetCalories,
       caloriesConsumed: today?.caloriesConsumed || 0,
       entries: today?.entries || []

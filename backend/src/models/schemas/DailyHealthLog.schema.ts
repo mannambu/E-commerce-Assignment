@@ -19,7 +19,8 @@ export interface ConsumedMeal {
 
 export interface HealthProfileChange {
   changedAt: Date
-  reason: 'InitialSurvey' | 'ProfileUpdate' | 'WeightUpdate'
+  reason: 'InitialSurvey' | 'ProfileUpdate' | 'WeightUpdate' | 'GoalActivated'
+  effectiveFromDate?: string
   profileSnapshot: HealthProfile
 }
 

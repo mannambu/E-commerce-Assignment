@@ -543,7 +543,9 @@ class FoodService {
           isActive: updatedFood.isActive,
           version: updatedFood.version
         },
-        reason: payload.confirmCalorieMismatch ? 'Admin cập nhật món ăn (đã xác nhận lệch Atwater)' : 'Admin cập nhật món ăn',
+        reason: payload.confirmCalorieMismatch
+          ? 'Admin cập nhật món ăn (đã xác nhận lệch Atwater)'
+          : 'Admin cập nhật món ăn',
         createdAt: new Date()
       })
     }
@@ -569,7 +571,15 @@ class FoodService {
     }
 
     const expectedVersion = payload.expectedVersion ?? headerVersion
-    if (expectedVersion !== undefined && (existing.version ?? 0) !== expectedVersion) {
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion! < 0)
+      throw new ErrorWithStatus({ status: 428, message: 'Cần expectedVersion hoặc If-Match từ lần đọc món gần nhất' })
+    if (
+      payload.expectedVersion !== undefined &&
+      headerVersion !== undefined &&
+      payload.expectedVersion !== headerVersion
+    )
+      throw new ErrorWithStatus({ status: 400, message: 'expectedVersion và If-Match không khớp' })
+    if ((existing.version ?? 0) !== expectedVersion) {
       throw new ErrorWithStatus({
         message: 'Dữ liệu món ăn đã được cập nhật bởi quản trị viên khác. Vui lòng tải lại trước khi lưu.',
         status: HTTP_STATUS.CONFLICT
@@ -613,13 +623,13 @@ class FoodService {
     const updatedFood = await databaseService.foods.findOneAndUpdate(
       {
         _id: foodObjectId,
-        ...(expectedVersion !== undefined ? { version: expectedVersion } : {}),
+        ...(existing.version === undefined ? { version: { $exists: false } } : { version: expectedVersion }),
         // Admin không được hạ tồn kho xuống dưới số phần đang giữ cho checkout.
         ...(update.stock !== undefined ? { $expr: { $lte: [{ $ifNull: ['$reservedStock', 0] }, update.stock] } } : {})
       },
       {
         $set: update,
-        ...(expectedVersion !== undefined ? { $inc: { version: 1 } } : {}),
+        $inc: { version: 1 },
         $currentDate: { updatedAt: true }
       },
       { returnDocument: 'after' } // Trả về data mới sau khi update
@@ -668,7 +678,9 @@ class FoodService {
           isActive: updatedFood.isActive,
           version: updatedFood.version
         },
-        reason: payload.confirmCalorieMismatch ? 'Admin cập nhật món ăn (đã xác nhận lệch Atwater)' : 'Admin cập nhật món ăn',
+        reason: payload.confirmCalorieMismatch
+          ? 'Admin cập nhật món ăn (đã xác nhận lệch Atwater)'
+          : 'Admin cập nhật món ăn',
         createdAt: new Date()
       })
     }
@@ -693,6 +705,7 @@ class FoodService {
       { _id: foodObjectId },
       {
         $set: { isActive: false },
+        $inc: { version: 1 },
         $currentDate: { updatedAt: true }
       },
       { returnDocument: 'after' }

@@ -76,7 +76,7 @@ Khóa tạm tài khoản 15 phút sau 5 lần sai liên tiếp để chống dò
 
 - Ưu tiên: Must (bắt buộc); Nguồn: US-03; Xác minh: kiểm thử.
 
-**FR-AUTH-010** — Hệ thống phải cấp JWT access có thời hạn 60 phút. Không chọn rememberMe thì phiên kết thúc sau 60 phút và phải đăng nhập lại, không dùng refresh để kéo dài phiên. Có chọn rememberMe thì cho làm mới access âm thầm và duy trì phiên với hạn không hoạt động 7 ngày; sử dụng hợp lệ gia hạn hạn không hoạt động, quá 7 ngày không sử dụng phải đăng nhập lại. Giỏ hàng phải được giữ trên server.
+**FR-AUTH-010** ? Phi?n kh?ng ghi nh? h?t h?n sau 15 ph?t kh?ng t??ng t?c; phi?n ghi nh? h?t h?n sau 7 ng?y kh?ng t??ng t?c. Ch? thao t?c ch? ??ng c?a ng??i d?ng gia h?n, polling/refresh n?n kh?ng gia h?n. Server ki?m tra h?n phi?n ? m?i API b?o v?. Access token c? h?n t?i ?a 15 ph?t v? kh?ng v??t h?n phi?n; refresh ch? c?p token trong h?n phi?n c?n hi?u l?c. Gi? gi? tr?n server.
 
 WF-03 gửi lựa chọn ghi nhớ đăng nhập. Refresh không được phục hồi phiên bị thu hồi do đăng xuất, khóa, đổi quyền hoặc đổi/đặt lại mật khẩu. Sự kiện được tính là hoạt động hợp lệ cần chốt tại CĐ-05.
 
@@ -148,7 +148,7 @@ Chặn Delivery Staff ở phía server khỏi mọi thao tác ngoài khâu giao 
 
 - Ưu tiên: Must (bắt buộc); Nguồn: US-05; Xác minh: kiểm thử.
 
-**FR-AUTH-022** — Hệ thống phải cho phép Admin xem báo cáo tài chính để giám sát nhưng phải chặn Admin đổi trạng thái đơn trong luồng thường ngày; khi Admin buộc phải can thiệp vào đơn (ví dụ chỉnh tiền sau khiếu nại), màn hình phải bắt nhập lý do và hệ thống phải ghi audit log gồm ai làm, đơn nào, thay đổi gì và lúc nào.
+**FR-AUTH-022** — Hệ thống phải cho phép Admin xem báo cáo tài chính để giám sát nhưng phải chặn Admin đổi trạng thái đơn trong luồng thường ngày; khi Admin buộc phải can thiệp ngoại lệ vào đơn theo quyền đã quy định, màn hình phải bắt nhập lý do và hệ thống phải ghi audit log gồm ai làm, đơn nào, thay đổi gì và lúc nào. Không bổ sung luồng khiếu nại riêng.
 
 Cho phép Admin xem báo cáo tài chính để giám sát nhưng chặn đổi trạng thái đơn trong luồng thường ngày để giữ tách bạch vận hành và quản trị; khi buộc can thiệp ngoại lệ thì màn hình bắt nhập lý do và ghi audit log gồm người làm, đơn nào, thay đổi gì và lúc nào.
 
@@ -534,7 +534,7 @@ Các điều kiện phải đồng thời đúng; chưa thanh toán không tạo
 
 **FR-ORD-018** — Với đơn/ngày giao đã trả tiền, còn Pending hoặc Confirmed, chưa Cooking và trước cutoff, Hệ thống phải cho gửi yêu cầu hủy chờ Manager duyệt. Duyệt hợp lệ thì hủy phần tương ứng, hoàn 100% khoản được hoàn theo chính sách áp dụng và trả kho chưa chế biến; từ chối thì đơn tiếp tục xử lý, thông báo lý do qua email theo FR-NTF.
 
-Lưu yêu cầu/kết quả riêng, không thêm trạng thái đơn. Điều kiện chưa nấu và trước cutoff phải còn đúng khi duyệt. Gói tuần áp dụng tiền món/ship theo FR-ORD-012/015. Không nhận hủy thông thường từ Cooking trở đi; Failed và khiếu nại là ngoại lệ riêng.
+Lưu yêu cầu/kết quả riêng, không thêm trạng thái đơn. Điều kiện chưa nấu và trước cutoff phải còn đúng khi duyệt. Gói tuần áp dụng tiền món/ship theo FR-ORD-012/015. Không nhận hủy thông thường từ Cooking trở đi; Failed có luồng ngoại lệ riêng. Hỗ trợ sau giao qua hotline ngoài hệ thống theo NFR-SUP-001.
 
 - Ưu tiên: Must (bắt buộc); Nguồn: US-18, US-28; Xác minh: kiểm thử.
 
@@ -574,15 +574,15 @@ Ngày gói tuần Completed mở đánh giá từng món và ghi calo ngay, khô
 
 - Ưu tiên: Must (bắt buộc); Nguồn: US-18, US-26; Xác minh: kiểm thử.
 
-**FR-ORD-025** — Hệ thống phải cho Khách hàng gửi khiếu nại về phần giao trong vòng 24 giờ sau nhận hàng; xử lý qua luồng ngoại lệ có lý do/audit, không mở lại quyền hủy thông thường hoặc tự chuyển Completed sang trạng thái khác.
+**FR-ORD-025 — Loại khỏi phạm vi chức năng (28/11/2026).** Khách liên hệ hotline để được hỗ trợ ngoài hệ thống; xem NFR-SUP-001. Giữ mã để truy vết thay đổi, không triển khai chức năng khiếu nại.
 
-Gửi khiếu nại không tự tạo quyền hoàn 100%; tiền/hàng phải có quyết định theo phân quyền. Chi tiết bằng chứng, kết quả và hạn giải quyết cần chốt CĐ-07.
+Không triển khai API/form gửi khiếu nại, ảnh minh chứng bắt buộc, trạng thái tiếp nhận/xử lý, thời hạn 24 giờ, mã giảm giá hoặc luồng bồi hoàn riêng cho khiếu nại. Quyết định này không loại bỏ đối soát COD, ghi nhận hoàn thực tế và audit của các luồng vận hành đã có.
 
 - Ưu tiên: Must (bắt buộc); Nguồn: phản hồi mục 4, US-28; Xác minh: kiểm thử.
 
 **FR-ORD-026** — Hệ thống phải lưu tiến trình bảy ngày trong cùng một đơn gói. Cả bảy ngày Completed thì gói Completed; cả bảy ngày Cancelled thì gói Cancelled. Đánh giá và calo xét ngay theo từng ngày Completed, độc lập trạng thái tổng.
 
-Gói có cả ngày Completed và Cancelled/Rejected cần chốt cách tổng hợp tại CĐ-04; không vì vậy trì hoãn review/calo ngày đã giao.
+Chỉ tổng kết gói khi cả bảy ngày đã kết thúc (Completed/Cancelled/Rejected). Khi đó, nếu ít nhất một ngày Completed thì gói Completed. Khi còn ngày đang xử lý hoặc Failed chưa giải quyết, giữ tiến độ vận hành. DB và API lưu/trả số ngày đã giao (Completed), số ngày đã hủy (Cancelled và Rejected); giao diện hiển thị "Đã giao thành công X/7 ngày (Đã hủy Y ngày)". Review/calo và doanh thu tiếp tục xét từng ngày đủ điều kiện, không suy từ trạng thái tổng. Trường hợp không có ngày Completed giữ quy tắc hiện có cho cả gói Cancelled hoặc cả gói Rejected; hỗn hợp chỉ Cancelled/Rejected cần thống nhất tên trạng thái tổng trước triển khai.
 
 - Ưu tiên: Must (bắt buộc); Nguồn: phản hồi mục 3, 9, US-30; Xác minh: kiểm thử.
 
@@ -594,7 +594,7 @@ Gói có cả ngày Completed và Cancelled/Rejected cần chốt cách tổng h
 4. Manager gán shipper cho Ready; shipper được gán nhận hàng/xuất phát → Delivering.
 5. Giao thành công → Completed và ghi COD thực thu; thất bại → Failed kèm lý do/minh chứng.
 6. Failed được Manager giao lại về Ready hoặc hủy/hoàn; nếu chưa xử lý sau 24 giờ, job hủy/hoàn phần đó. Với gói tuần áp dụng từng ngày, không tự hủy ngày khác.
-7. Hủy thông thường chỉ khi chưa nấu và trước cutoff: chưa trả tự hủy, đã trả Manager duyệt. Khiếu nại trong 24 giờ sau nhận hàng là luồng ngoại lệ riêng.
+7. Hủy thông thường chỉ khi chưa nấu và trước cutoff: chưa trả tự hủy, đã trả Manager duyệt. Hỗ trợ sau giao hàng qua hotline ngoài hệ thống theo NFR-SUP-001.
 
 **Bảng chuyển hợp lệ cho đơn lẻ hoặc từng ngày giao gói tuần:**
 
@@ -612,7 +612,7 @@ Gói có cả ngày Completed và Cancelled/Rejected cần chốt cách tổng h
 | Failed → Ready | Manager | Chọn giao lại rồi gán shipper; không nhảy Delivering. |
 | Failed → Cancelled | Manager / job | Manager hủy/hoàn hoặc job sau 24 giờ chưa xử lý; audit/thông báo, không hoàn lặp. |
 
-Không có hủy thông thường từ Cooking/Ready/Delivering. Can thiệp khiếu nại/ngoại lệ phải theo FR-ADM-010/015 có lý do/audit, không mặc nhiên cấp API đổi mọi trạng thái sang Cancelled. Completed/Rejected/Cancelled không mở lại qua luồng chuẩn. Failed → Ready là ngoại lệ giao lại được phép.
+Không có hủy thông thường từ Cooking/Ready/Delivering. Can thiệp ngoại lệ hiện có phải theo FR-ADM-015 có lý do/audit, không mặc nhiên cấp API đổi mọi trạng thái sang Cancelled. Completed/Rejected/Cancelled của từng ngày giao không mở lại qua luồng chuẩn. Failed → Ready là ngoại lệ giao lại được phép. Không triển khai luồng khiếu nại riêng.
 
 ### **3.2.7 Thanh toán và tự hủy (US-19, 20)**
 
@@ -880,9 +880,9 @@ Hủy/giao lại theo FR-ORD-017/018/023. Admin chỉ can thiệp ngoại lệ c
 
 - Ưu tiên: Must (bắt buộc); Nguồn: US-28; Xác minh: kiểm thử.
 
-**FR-ADM-010** — Khi xử lý khiếu nại, Hệ thống phải cho Admin chỉnh tiền và hàng kèm log kiểm toán.
+**FR-ADM-010 — Loại khỏi phạm vi chức năng khiếu nại (28/11/2026).** Không bổ sung chức năng chỉnh tiền/hàng hoặc bồi hoàn riêng cho khiếu nại; hỗ trợ qua hotline theo NFR-SUP-001.
 
-Khi xử lý khiếu nại, người có quyền được chỉnh tiền và hàng kèm log kiểm toán đầy đủ, nhằm bồi hoàn đúng mà vẫn truy vết được ai sửa gì.
+Các quyền can thiệp ngoại lệ, đối soát COD và audit đã được quy định ở phần vận hành vẫn giữ nguyên; liên hệ hotline không tự tạo quyền sửa tiền/hàng trong hệ thống.
 
 - Ưu tiên: Must (bắt buộc); Nguồn: US-28; Xác minh: kiểm thử.
 
@@ -963,14 +963,14 @@ Khi khoảng ngày không có dữ liệu, WF-25 hiển thị số 0 kèm gợi 
 | 1. Hai bước | FR-PAY-003/004, FR-ORD-019 | Tiền riêng; Manager xác nhận; bếp bắt đầu nấu; từ chối đã thu thì hoàn. Giữ IPN chốt kho từ đặc tả trước. |
 | 2. Hủy đã trả | FR-AUTH-016, FR-ORD-017/018 | Chưa trả tự hủy, đã trả duyệt; đồng thời chưa nấu/trước cutoff. |
 | 3. Hủy ngày | FR-ORD-011/012/015/026 | Chỉ cả ngày. COD: hủy ngày đầu miễn/hoàn phí ship của ngày đó, không chuyển sang ngày khác (chốt 20/10/2026). Toàn gói hợp lệ trước giao ngày đầu hoàn ship, chống hoàn lặp. |
-| 4. Sau cutoff | FR-ORD-013/015/017/018/025 | Không hủy thông thường. Đã bỏ đổi món sau đặt hàng theo quyết định 20/10/2026; khiếu nại 24 giờ sau nhận. |
+| 4. Sau cutoff | FR-ORD-013/015/017/018, NFR-SUP-001 | Không hủy thông thường. Đã bỏ đổi món sau đặt hàng; hỗ trợ qua hotline ngoài hệ thống, bỏ chức năng khiếu nại. |
 | 5. Failed | FR-ORD-010/016/023/024 | Giao lại qua Ready; 24 giờ chưa xử lý tự hủy/hoàn. |
 | 6. Nội bộ | FR-PTL-001/002, FR-ADM-015 | Bốn vai trò nội bộ, Active ngay; danh sách đủ năm vai trò. |
 | 7. Số bữa | FR-ORD-011, WF-26 | Mua đủ 7 × 4 = 28 bữa; hủy sau mua là luồng riêng. |
 | 8. Cutoff | FR-ORD-013, FR-ADM-015 | 20:00 hôm trước là mặc định có cấu hình, tiếp tục dùng cho hủy; không mở quyền đổi món. |
 | 9. Review/calo | FR-ORD-024/026, FR-TRK-006, FR-REV-001/003 | Theo ngày Completed, review riêng từng món như chủ yêu cầu xác nhận. |
 | 10. Target | FR-HLT-013, FR-MNU-001/008/010 | ±10% mềm; mục tiêu áp dụng thực đơn từ tuần lịch kế tiếp. |
-| 11. RememberMe | FR-AUTH-010, WF-03 | Không ghi nhớ 60 phút; ghi nhớ 7 ngày không hoạt động, thu hồi ngay vẫn hiệu lực. |
+| 11. RememberMe | FR-AUTH-010, WF-03 | H?n kh?ng ho?t ??ng: kh?ng ghi nh? 15 ph?t, ghi nh? 7 ng?y; ch? thao t?c ch? ??ng gia h?n. |
 | 12. TBD | Diễn giải sức khỏe/tracking/thông báo | Tách nguồn, không tự biến thành FR bắt buộc. |
 
 ### Lựa chọn triển khai và tham chiếu ngoài
@@ -990,7 +990,11 @@ CĐ là vấn đề cần quyết định, không phải yêu cầu mới đã d
 | CĐ-01 — đã chốt cho COD | Trừ kho ngay khi đặt COD, không có hạn chờ Manager. Đơn COD lẻ dùng chung cấu hình cutoff chốt bếp với gói tuần (mặc định 20:00 hôm trước; chốt 20/10/2026). | Checkout, kho, xác nhận/hủy đơn lẻ. |
 | CĐ-02 — không còn áp dụng | Đã bỏ chức năng đổi món sau đặt hàng cho cả đơn ngày và gói tuần (20/10/2026). | Không triển khai yêu cầu/duyệt đổi hoặc đếm lượt đổi. |
 | CĐ-03 | Hoàn ngày Failed/Rejected xử lý ship gói thế nào, có khác khách tự hủy ngày không? | Hoàn tự động/đối soát; không tự áp chính sách hủy thường vào ngoại lệ. |
-| CĐ-04 | Còn cần chốt trạng thái tổng của gói lẫn Completed và Cancelled/Rejected. Phần tài chính COD đã chốt tại FR-FIN-001: theo ngày Completed thu đủ; thu bù/trả lại theo ngày thực tế. | Trạng thái tổng; không trì hoãn review/calo ngày hay báo cáo COD. |
-| CĐ-05 | Thao tác người dùng, request xác thực hay refresh gia hạn phiên? Request nền khi không sử dụng có tính hoạt động không? | Phiên trượt, tránh polling giữ phiên vô hạn. |
+| CĐ-04 — đã chốt phần có giao thành công | Chỉ khi cả bảy ngày kết thúc, có ít nhất một ngày Completed thì gói Completed. Rejected cộng vào số ngày đã hủy. Lưu DB/trả API số ngày đã giao và đã hủy. Hỗn hợp Cancelled/Rejected không có ngày Completed còn cần chốt tên trạng thái tổng. | Sửa đồng bộ điều kiện kết thúc gói; tiền/review/calo vẫn theo từng ngày. |
+| CĐ-05 — đã chốt 28/11/2026 | Ghi nhớ: hết hạn sau 7 ngày không tương tác; không ghi nhớ: sau 15 phút không thao tác. Chỉ tương tác chủ động gia hạn; polling/refresh nền không gia hạn thời gian không hoạt động. Quyết định này thay thời hạn không ghi nhớ 60 phút trong diễn giải cũ của FR-AUTH-010. | Cần đồng bộ backend phiên đăng nhập; không chỉ đổi hạn JWT. |
 | CĐ-06 | Target đã tính nhưng chưa tới thứ Hai dùng thế nào trên thanh calo hiện tại và ngày chưa đặt? | Hồ sơ, thực đơn, tracking, snapshot. |
-| CĐ-07 | Khiếu nại cần minh chứng gì, hạn giải quyết/kết quả bồi hoàn; mốc nhận hàng có đồng nhất Completed không? | FR-ORD-025, ngoại lệ, tài chính. |
+| CĐ-07 — loại chức năng 28/11/2026 | Bỏ chức năng khiếu nại và mã giảm giá; khách gọi hotline, xử lý ngoài hệ thống theo NFR-SUP-001. | Không triển khai FR-ORD-025/ADM-010 cũ; không còn yêu cầu ảnh, hạn xử lý hay bồi hoàn khiếu nại trong phần mềm. |
+
+### Yêu cầu phi chức năng và hỗ trợ vận hành ngoài hệ thống
+
+**NFR-SUP-001 — Hỗ trợ khách hàng qua hotline (28/11/2026).** Khách liên hệ hotline của đơn vị vận hành để phản ánh vấn đề sau giao hàng. Việc tiếp nhận và giải quyết diễn ra ngoài phần mềm; không xây dựng module quản lý khiếu nại. Đây là quy định kênh hỗ trợ vận hành được xếp vào phần non-functional theo quyết định phạm vi dự án, không phải API nghiệp vụ hoặc cam kết thời hạn xử lý trong hệ thống. Số hotline do đơn vị vận hành cung cấp, không tự đặt số. Không bổ sung quản lý cuộc gọi, mã giảm giá hoặc cơ chế bồi hoàn khiếu nại trong đợt triển khai này.

@@ -3,7 +3,7 @@ import { ErrorWithStatus } from '~/models/Errors'
 import { ShipperStatusReqBody } from '~/models/requests/CartOrder.request'
 import { AccountStatus, UserRole } from '~/models/schemas/User.schema'
 import { toLocalDate } from '~/models/schemas/common'
-import { aggregateOrderStatus } from '~/utils/order-status'
+import { aggregateOrderStatus, summarizeDeliveries } from '~/utils/order-status'
 import { deliveryCodExpected, validEvidenceUrls } from '~/utils/delivery'
 import database from './database.services'
 import tracking from './tracking.services'
@@ -228,6 +228,7 @@ class ShipperService {
         {
           $set: {
             deliveries: order.deliveries,
+            deliverySummary: summarizeDeliveries(order.deliveries),
             status: order.status,
             statusHistory: order.statusHistory,
             payment: order.payment,

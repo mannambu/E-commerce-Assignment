@@ -1,5 +1,5 @@
 import { adminExceptionReason } from '~/utils/permissions'
-import { aggregateOrderStatus } from '~/utils/order-status'
+import { aggregateOrderStatus, summarizeDeliveries } from '~/utils/order-status'
 import { ClientSession, ObjectId } from 'mongodb'
 import { ErrorWithStatus } from '~/models/Errors'
 import Order, { DeliveryPeriod, OrderStatus } from '~/models/schemas/Order.schema'
@@ -66,15 +66,7 @@ class WeeklyOrdersService {
 
   describeOrder(source: Order) {
     const order = withoutOrderCosts(source)
-    const deliverySummary = {
-      totalDays: order.deliveries.length,
-      deliveredDays: order.deliveries.filter((day) => day.status === 'Completed').length,
-      cancelledDays: order.deliveries.filter((day) => ['Cancelled', 'Rejected'].includes(day.status)).length,
-      failedDays: order.deliveries.filter((day) => day.status === 'Failed').length,
-      pendingDays: order.deliveries.filter(
-        (day) => !['Completed', 'Cancelled', 'Rejected', 'Failed'].includes(day.status)
-      ).length
-    }
+    const deliverySummary = summarizeDeliveries(order.deliveries)
     if (order.packageType !== 'WEEKLY_7D') return { ...order, deliverySummary }
     return {
       ...order,
@@ -217,6 +209,7 @@ class WeeklyOrdersService {
       {
         $set: {
           deliveries: order.deliveries,
+          deliverySummary: summarizeDeliveries(order.deliveries),
           inventoryHold: order.inventoryHold,
           status,
           hasFailedDeliveries: order.hasFailedDeliveries,

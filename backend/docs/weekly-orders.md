@@ -120,3 +120,6 @@ Hủy lưu Order, điều chỉnh kho đã giữ/trừ, AuditLog và yêu cầu 
 - API sửa payment-status thủ công bị chặn cho cả gói tuần và đơn lẻ. Retry chỉ cho online Pending, chưa trả, còn hạn và chưa hủy ngày; giữ lại hàng nếu hold đã Released. Đơn đã hủy ngày cần đối soát lại số tiền. Phần IPN sắp tới phải xử lý cả callback đến muộn sau khi hủy và lấy số phải thu từ khoản thực tế sau giảm.
 - Gói tuần COD phải có cutoff hợp lệ và kho Committed; sổ tiền phải phân bổ đúng ngày. Chính sách hủy COD áp dụng quyết định 20/10/2026, không dùng snapshot cũ để cho tự hủy phần đã thu. Luồng online/Admin vẫn kiểm tra snapshot chính sách hiện có. Không chạy migration hay sửa DB đang dùng.
 - Test phần 5 dùng kho giả lập/HTTP cục bộ để kiểm tra API đổi món đã bị loại bỏ; phần 6 dùng MongoDB replica set tạm để kiểm tra checkout và hủy ngày cùng kho. Chưa kiểm thử cổng thanh toán.
+
+
+D? li?u c?: `npm run orders:summaries:migrate` ch? xem tr??c b? ??m c?n b? sung. Sau sao l?u v? d?ng c?c ti?n tr?nh ghi, d?ng `npm run orders:summaries:migrate -- --apply --offline` ?? l?u b? ??m; kh?ng s?a ti?n, tr?ng th?i hay g?i email. API v?n t?nh b? ??m t? c?c ng?y ?? ??c ???c ??n c? tr??c migration.

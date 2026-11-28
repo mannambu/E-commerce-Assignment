@@ -1,3 +1,4 @@
+import { summarizeDeliveries } from '~/utils/order-status'
 import { ClientSession, ObjectId } from 'mongodb'
 import { ErrorWithStatus } from '~/models/Errors'
 import Order from '~/models/schemas/Order.schema'
@@ -195,6 +196,7 @@ class InventoryService {
             status: 'Cancelled',
             statusHistory,
             deliveries,
+            deliverySummary: summarizeDeliveries(deliveries),
             cancelledAt: now,
             cancelledBy: 'System',
             cancellationReason: reason
@@ -256,123 +258,6 @@ class InventoryService {
       }
     }
     return released
-  }
-
-  async cancelOverduePendingOrder(orderId: ObjectId, cutoffDate: Date, now = new Date()) {
-    return database.withTransaction(async (session) => {
-      const order = await database.orders.findOne({ _id: orderId }, { session })
-      if (
-        !order ||
-        order.status !== 'Pending' ||
-        order.payment.method !== 'COD' ||
-        !(order.createdAt instanceof Date) ||
-        order.createdAt > cutoffDate ||
-        order.deliveries.some((day) => !['Pending', 'Cancelled'].includes(day.status))
-      ) {
-        return false
-      }
-
-      let released = false
-      if (order.inventoryHold.status === 'Held') {
-        released = await this.releaseHold(order, session, now)
-      } else if (order.inventoryHold.status === 'Committed') {
-        if (order.inventoryHold.items.length > 0) {
-          await this.changeItems(order, [...order.inventoryHold.items], [], session)
-          released = true
-        } else {
-          order.inventoryHold.status = 'Released'
-          order.inventoryHold.releasedAt = now
-        }
-      }
-
-      const reason = 'Quá hạn xử lý'
-      const event = { status: 'Cancelled' as const, changedAt: now, reason }
-      const statusHistory = [...order.statusHistory, event]
-      const deliveries = order.deliveries.map((day) =>
-        day.status !== 'Pending'
-          ? day
-          : {
-              ...day,
-              status: 'Cancelled' as const,
-              statusHistory: [...day.statusHistory, event],
-              cancellation: { reason, cancelledAt: now, cancelledBy: 'System' as const }
-            }
-      )
-
-      const result = await database.orders.updateOne(
-        { _id: order._id, version: order.version, status: 'Pending' },
-        {
-          $set: {
-            inventoryHold: order.inventoryHold,
-            updatedAt: now,
-            status: 'Cancelled',
-            statusHistory,
-            deliveries,
-            cancelledAt: now,
-            cancelledBy: 'System',
-            cancellationReason: reason
-          },
-          $inc: { version: 1 }
-        },
-        { session }
-      )
-      if (!result.matchedCount) {
-        throw new ErrorWithStatus({ message: 'Đơn đã thay đổi trạng thái trước khi tự hủy 24h', status: 409 })
-      }
-
-      await database.auditLogs.insertOne(
-        {
-          actorRole: 'System',
-          action: 'OrderCancelled',
-          entityType: 'Order',
-          entityId: orderId,
-          before: { status: 'Pending', version: order.version },
-          after: { status: 'Cancelled', stockReleased: released, version: order.version + 1 },
-          reason,
-          createdAt: now
-        },
-        { session }
-      )
-
-      await database.notifications.insertOne(
-        {
-          userId: order.userId,
-          type: 'Order',
-          priority: 'Normal',
-          title: 'Đơn hàng đã tự động hủy sau 24 giờ',
-          message: `Đơn ${order.orderCode} đã tự động hủy do ${reason} (chờ xác nhận quá 24 giờ).`,
-          entityType: 'Order',
-          entityId: orderId,
-          eventKey: `pending-24h-timeout:${orderId}`,
-          createdAt: now
-        },
-        { session }
-      )
-
-      return true
-    })
-  }
-
-  async cancelOverduePendingOrders(now = new Date(), maxAgeMs = 24 * 60 * 60 * 1000) {
-    const cutoffDate = new Date(now.getTime() - maxAgeMs)
-    const orders = await database.orders
-      .find({
-        status: 'Pending',
-        'payment.method': 'COD',
-        createdAt: { $lte: cutoffDate }
-      })
-      .sort({ createdAt: 1 })
-      .limit(100)
-      .toArray()
-    let cancelled = 0
-    for (const order of orders) {
-      try {
-        if (await this.cancelOverduePendingOrder(order._id, cutoffDate, now)) cancelled += 1
-      } catch (error) {
-        console.error('Không thể tự hủy đơn Pending quá 24h', String(order._id), error)
-      }
-    }
-    return cancelled
   }
 }
 

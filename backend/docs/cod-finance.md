@@ -17,6 +17,8 @@ Ví dụ: ngày 01/10 giao Completed, món 100.000đ, ship 20.000đ, giá vốn 
 
 Admin nhập `cost_price` qua API quản lý món: số nguyên không âm; `0` là giá vốn thực bằng 0; `null` hoặc chưa nhập nghĩa là chưa biết. Checkout chụp `costPrice` và `costEstimated` cho từng dòng món. Giá vốn thiếu được ước tính bằng 60% giá bán tại checkout, làm tròn đến đồng cho mỗi suất rồi nhân số lượng.
 
+PATCH giá vốn cũng bắt buộc `expectedVersion` hoặc header `If-Match` lấy từ lần đọc gần nhất; thiếu trả 428, cũ trả 409. Không gửi `version` thay cho `expectedVersion`.
+
 Sửa giá vốn danh mục không thay đổi đơn đã đặt. Đơn cũ chưa có snapshot được tính 60% giá bán trong đơn, có `legacyCostEstimate: true`; không lấy giá danh mục hiện tại và không tự ghi lại dữ liệu cũ. `estimatedCost` cho biết ngày giao có ít nhất một dòng ước tính. API danh mục công khai và API đơn hàng thông thường không lộ giá vốn; chỉ Admin đọc giá vốn danh mục, Manager/Admin đọc báo cáo.
 
 ## API chỉ đọc

@@ -3,7 +3,7 @@ import { ErrorWithStatus } from '~/models/Errors'
 import Order, { CancellationRequest, DeliveryPeriod } from '~/models/schemas/Order.schema'
 import Transaction from '~/models/schemas/Transaction.schema'
 import { AccountStatus, UserRole } from '~/models/schemas/User.schema'
-import { aggregateOrderStatus } from '~/utils/order-status'
+import { aggregateOrderStatus, summarizeDeliveries } from '~/utils/order-status'
 import database from './database.services'
 import inventory from './inventory.services'
 import { codDayLedger, readCODLedger, refreshCODSummary } from './cod-ledger.services'
@@ -320,6 +320,7 @@ class CancellationService {
   }
 
   private async save(order: Order, session: ClientSession, now: Date) {
+    order.deliverySummary = summarizeDeliveries(order.deliveries)
     const { _id, version, ...fields } = order
     const result = await database.orders.updateOne(
       { _id, version },

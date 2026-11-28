@@ -277,7 +277,7 @@ test('FR-CAT-001/002/003/004/006/007 catalogue on an isolated MongoDB', { timeou
     await database.foods.deleteMany({})
     const created = await foods.createFood(food('Ức gà'))
     assert.equal((await foods.getFoods({ search: 'uc ga' })).pagination.total, 1)
-    await foods.updateFood(String(created._id), { name: 'Đậu hũ' })
+    await foods.updateFood(String(created._id), { name: 'Đậu hũ', expectedVersion: 0 })
     assert.equal((await foods.getFoods({ search: 'uc ga' })).pagination.total, 0)
     assert.equal((await foods.getFoods({ search: 'dau hu' })).pagination.total, 1)
   })
