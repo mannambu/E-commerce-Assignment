@@ -15,8 +15,6 @@ import {
 } from 'lucide-react';
 import {
   ComposedChart,
-  AreaChart,
-  Area,
   Line,
   XAxis,
   YAxis,
@@ -263,17 +261,18 @@ export default function UserDiary() {
     setWarning(null);
 
     try {
-      await api.put('/tracking/weight', {
+      const response = await api.put('/tracking/weight', {
         date,
         weightKg: weight,
-        note,
-        confirmAbnormalChange
+        ...(note ? { note } : {}),
+        ...(confirmAbnormalChange ? { confirmAbnormalChange: true } : {})
       });
       setFluctuationAlert(null);
       setFluctuationConfirmed(false);
       setInputWeight('');
       setWeightNote('');
-      setSuccessNotice(`Đã cập nhật cân nặng ${weight} kg vào ngày ${date}!`);
+      const safetyWarning = response.data?.result?.safetyWarning;
+      setSuccessNotice(`Đã cập nhật cân nặng ${weight} kg vào ngày ${date}!${safetyWarning ? ' ' + safetyWarning : ''}`);
       setTimeout(() => setSuccessNotice(null), 3500);
       await refreshUser();
       window.dispatchEvent(new Event('fitbite-profile-updated'));
@@ -323,9 +322,14 @@ export default function UserDiary() {
     await executeWeightUpdate(weightNum, weightDate, weightNote.trim(), false);
   };
 
-  const handleChangeRange = async (range: WeightRange) => {
-    setWeightRange(range);
-    await fetchTrackingData(range);
+  const handleChangeRange = async (nextRange: WeightRange) => {
+    setWeightRange(nextRange);
+    try {
+      setWarning(null);
+      await fetchWeightSeries(nextRange);
+    } catch (error) {
+      setWarning(apiError(error));
+    }
   };
 
   if (isLoading) {
@@ -380,7 +384,7 @@ export default function UserDiary() {
 
   return (
     <div className="flex min-h-screen bg-[#faf8f5] relative overflow-hidden">
-      
+
       {/* Background dải sóng mờ pastel */}
       <div className="pointer-events-none absolute inset-0 w-full h-full z-0 overflow-hidden">
         <svg
@@ -437,7 +441,7 @@ export default function UserDiary() {
       <div className="flex-1 flex flex-col min-w-0 z-10">
         <Header title="Nhật ký dinh dưỡng & Cân nặng" userRole="Người dùng" hideSearch={true} />
 
-        <main className="p-8 space-y-8 overflow-y-auto min-w-0">
+        <main className="p-4 sm:p-8 space-y-6 sm:space-y-8 overflow-y-auto min-w-0">
           {scheduleNotice && (
             <div role="status" className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm font-semibold text-blue-900">
               {scheduleNotice}
@@ -473,7 +477,7 @@ export default function UserDiary() {
           )}
 
           {/* Calorie Tracking Dashboard */}
-          <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <section className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
             <article className="bg-white/90 backdrop-blur-md p-6 rounded-[28px] shadow-xs border border-white/80 flex flex-col justify-between">
               <div>
                 <p className="text-xs font-extrabold text-orange-400 uppercase tracking-wider">CALORIES HÔM NAY</p>
@@ -839,7 +843,7 @@ export default function UserDiary() {
           </section>
 
           {/* Manual Calorie Entry Form */}
-          <section className="bg-white/90 backdrop-blur-md p-8 rounded-[32px] shadow-xs border border-white/80 space-y-6">
+          <section className="bg-white/90 backdrop-blur-md p-5 sm:p-8 rounded-[32px] shadow-xs border border-white/80 space-y-6">
             <div className="flex items-center gap-3">
               <Plus size={22} className="text-gray-900" />
               <h2 className="text-xl font-black text-gray-900">Ghi nhận calories từ món ăn ngoài thực đơn</h2>
