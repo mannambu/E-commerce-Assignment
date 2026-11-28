@@ -3,6 +3,7 @@ import { Scale, RefreshCw, XCircle, DollarSign, X, Loader2 } from 'lucide-react'
 import api from '@/services/api';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { apiError } from '@/lib/admin';
 
 type Props = {
   isOpen: boolean;
@@ -10,10 +11,21 @@ type Props = {
   onSuccess: () => void;
 };
 
+type CodLedger = {
+  version: number;
+  expectedAmount: number;
+  collectedAmount: number;
+  refundedAmount: number;
+  pendingRefundAmount: number;
+  balance: number;
+};
+
 export default function CodReconciliationModal({ isOpen, onClose, onSuccess }: Props) {
   const [issues, setIssues] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedIssue, setSelectedIssue] = useState<any | null>(null);
+  const [ledger, setLedger] = useState<CodLedger | null>(null);
+  const [loadingLedger, setLoadingLedger] = useState(false);
 
   const [failureReason, setFailureReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -37,6 +49,30 @@ export default function CodReconciliationModal({ isOpen, onClose, onSuccess }: P
     if (isOpen) fetchIssues();
   }, [isOpen]);
 
+  const selectIssue = async (issue: any) => {
+    if (selectedIssue?.deliveryId === issue.deliveryId) {
+      setSelectedIssue(null);
+      setLedger(null);
+      return;
+    }
+
+    try {
+      setLoadingLedger(true);
+      setSelectedIssue(issue);
+      setLedger(null);
+      const response = await api.get(
+        `/orders/${issue.orderId}/deliveries/${issue.deliveryId}/cod-reconciliation`
+      );
+      setLedger(response.data?.result || null);
+      setReconAmount(String(Number(response.data?.result?.pendingRefundAmount || Math.abs(response.data?.result?.balance || 0))));
+    } catch (err) {
+      setSelectedIssue(null);
+      alert(apiError(err));
+    } finally {
+      setLoadingLedger(false);
+    }
+  };
+
   const handleResolveFailure = async (action: 'Retry' | 'Cancel') => {
     if (!selectedIssue) return;
     try {
@@ -45,7 +81,7 @@ export default function CodReconciliationModal({ isOpen, onClose, onSuccess }: P
         `/orders/${selectedIssue.orderId}/deliveries/${selectedIssue.deliveryId}/failure-resolution`,
         {
           action,
-          version: selectedIssue.version || 0,
+          version: selectedIssue.version,
           reason: failureReason.trim() || (action === 'Retry' ? 'Manager cho phép giao lại' : 'Manager quyết định hủy suất ăn')
         }
       );
@@ -61,10 +97,14 @@ export default function CodReconciliationModal({ isOpen, onClose, onSuccess }: P
   };
 
   const handleCodReconcile = async (action: 'Collect' | 'Refund') => {
-    if (!selectedIssue) return;
+    if (!selectedIssue || !ledger) return;
     const amount = Number(reconAmount);
     if (!amount || amount <= 0) {
       alert('Vui lòng nhập số tiền hợp lệ.');
+      return;
+    }
+    if (!reconRef.trim()) {
+      alert('Vui lòng nhập mã tham chiếu giao dịch.');
       return;
     }
 
@@ -74,7 +114,7 @@ export default function CodReconciliationModal({ isOpen, onClose, onSuccess }: P
         `/orders/${selectedIssue.orderId}/deliveries/${selectedIssue.deliveryId}/cod-reconciliation`,
         {
           action,
-          version: selectedIssue.version || 0,
+          version: ledger.version,
           amount,
           reference: reconRef.trim(),
           reason: action === 'Collect' ? 'Thu bù chênh lệch COD' : 'Trả lại tiền thừa COD'
@@ -128,13 +168,13 @@ export default function CodReconciliationModal({ isOpen, onClose, onSuccess }: P
                 <div className="flex justify-between items-start">
                   <div>
                     <span className="font-mono text-xs font-black text-slate-500">Mã đơn: #{item.orderId?.slice(-8)}</span>
-                    <p className="text-xs text-slate-700 font-semibold mt-0.5">Địa chỉ: {item.deliveryAddress}</p>
-                    <p className="text-xs text-amber-700 mt-1">Lý do thất bại: {item.failureReason || 'Khách vắng nhà'}</p>
+                    <p className="text-xs text-slate-700 font-semibold mt-0.5">Ngày giao: {item.date || '—'}</p>
+                    <p className="text-xs text-amber-700 mt-1">Lý do thất bại: {item.deliveryResult?.reason || '—'}</p>
                   </div>
                   <Button
                     size="sm"
-                    variant={selectedIssue?.deliveryId === item.deliveryId ? 'default' : 'outline'}
-                    onClick={() => setSelectedIssue(selectedIssue?.deliveryId === item.deliveryId ? null : item)}
+                    variant={selectedIssue?.deliveryId === item.deliveryId ? 'primary' : 'outline'}
+                    onClick={() => void selectIssue(item)}
                     className="rounded-xl text-xs"
                   >
                     {selectedIssue?.deliveryId === item.deliveryId ? 'Đang chọn' : 'Xử lý ngay'}
@@ -143,6 +183,17 @@ export default function CodReconciliationModal({ isOpen, onClose, onSuccess }: P
 
                 {selectedIssue?.deliveryId === item.deliveryId && (
                   <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-4 text-xs">
+                    {loadingLedger ? (
+                      <p role="status" className="text-slate-500">Đang tải sổ đối soát...</p>
+                    ) : ledger && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-xl bg-white p-3">
+                        <p>Phải thu: <strong>{ledger.expectedAmount.toLocaleString('vi-VN')}đ</strong></p>
+                        <p>Đã thu: <strong>{ledger.collectedAmount.toLocaleString('vi-VN')}đ</strong></p>
+                        <p>Đã hoàn: <strong>{ledger.refundedAmount.toLocaleString('vi-VN')}đ</strong></p>
+                        <p>Chờ hoàn: <strong>{ledger.pendingRefundAmount.toLocaleString('vi-VN')}đ</strong></p>
+                        <p>Số dư: <strong>{ledger.balance.toLocaleString('vi-VN')}đ</strong></p>
+                      </div>
+                    )}
                     <div className="space-y-2">
                       <p className="font-bold text-slate-900">1. Xử lý giao thất bại (Retry / Cancel):</p>
                       <Input
@@ -154,7 +205,7 @@ export default function CodReconciliationModal({ isOpen, onClose, onSuccess }: P
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={isSubmitting}
+                          disabled={isSubmitting || !ledger || (ledger.balance >= 0 && ledger.pendingRefundAmount <= 0)}
                           onClick={() => handleResolveFailure('Cancel')}
                           className="rounded-xl text-xs text-red-600 border-red-200"
                         >
@@ -162,7 +213,7 @@ export default function CodReconciliationModal({ isOpen, onClose, onSuccess }: P
                         </Button>
                         <Button
                           size="sm"
-                          disabled={isSubmitting}
+                          disabled={isSubmitting || !ledger || ledger.balance <= 0 || item.status !== 'Completed'}
                           onClick={() => handleResolveFailure('Retry')}
                           className="rounded-xl text-xs bg-amber-600 hover:bg-amber-700 text-white"
                         >

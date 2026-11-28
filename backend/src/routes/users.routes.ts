@@ -41,6 +41,7 @@ import {
   getAllUsersController
 } from '~/controllers/users.controllers'
 import { wrapRequestHandler } from '~/utils/handlers'
+import usersService from '~/services/user.services'
 
 const usersRouter = Router()
 
@@ -101,6 +102,14 @@ usersRouter.get('/check-username', checkUsernameExistQueryValidator, wrapRequest
  * Body: { refresh_token: string }
  */
 usersRouter.post('/refresh-token', refreshTokenValidator, wrapRequestHandler(refreshTokenController))
+usersRouter.post(
+  '/session/activity',
+  refreshTokenValidator,
+  wrapRequestHandler(async (req, res) => {
+    const result = await usersService.recordSessionActivity(req.body.refresh_token)
+    res.set('Cache-Control', 'private, no-store').json({ result })
+  })
+)
 
 /**
  * Description. Forgot password by email

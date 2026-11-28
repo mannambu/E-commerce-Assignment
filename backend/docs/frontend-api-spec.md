@@ -610,7 +610,7 @@ Chỉ các field trong bảng được ghi. Field ngoài hợp đồng như `_id
 
 Thành công trả HTTP **201**: `{ "message": "Tạo món ăn thành công", "result": { ...food } }`, có `_id` vừa tạo. POST/PATCH trả dữ liệu Food lưu trong DB, không bổ sung `availability`/`allergyWarning` như GET danh sách và chi tiết.
 
-Dữ liệu sai trả **422** với `{ "message": "...", "errors": { "field": { "msg": "..." } } }`; lỗi nội dung dinh dưỡng nằm ở `errors.nutrition`, nguyên liệu ở `errors.ingredients`. Request không ghi một phần khi có lỗi. FR-ADM-001 kiểm tra kiểu/miền dữ liệu, chưa triển khai cảnh báo chênh lệch kcal với macro của FR-ADM-002.
+Dữ liệu sai trả **422** với `{ "message": "...", "errors": { "field": { "msg": "..." } } }`; lỗi nội dung dinh dưỡng nằm ở `errors.nutrition`, nguyên liệu ở `errors.ingredients`. Request không ghi một phần khi có lỗi. Đã có cảnh báo kcal lệch macro theo Atwater; Admin xác nhận bằng `confirmCalorieMismatch: true` trước khi lưu.
 
 ### **PATCH /foods/:food_id (Auth, Admin)**
 
@@ -618,6 +618,7 @@ Body: các field trong bảng trên đều tùy chọn, nhưng phải gửi ít 
 ```json
 {
   "name": "Chicken Salad Updated",
+  "expectedVersion": 0,
   "price": 85000,
   "stock": 15,
   "isActive": true
@@ -629,7 +630,7 @@ Body: các field trong bảng trên đều tùy chọn, nhưng phải gửi ít 
 * Có thể sửa món đang ẩn và dùng `isActive: true` để bán lại. Việc đổi tên cập nhật luôn `normalizedName`; đổi giá/dinh dưỡng chỉ ghi vào Food, không sửa snapshot của đơn cũ.
 * Nếu `stock` mới thấp hơn `reservedStock`, trả **409** và không lưu bất kỳ field nào của request. Không dùng PATCH để tự thay lượng đang giữ kho.
 * ID sai định dạng trả **422**; ID hợp lệ nhưng không có món trả **404**. Thành công **200**.
-* Chống ghi đè giữa hai Admin bằng `version` thuộc FR-ADM-006, chưa triển khai trong đợt FR-ADM-001; gửi `version` hiện không có tác dụng kiểm tra xung đột.
+* Bắt buộc gửi `expectedVersion` bằng `version` vừa đọc, hoặc header `If-Match: "0"`. Thiếu phiên bản trả **428**, phiên bản cũ trả **409**, body/header không khớp trả **400**. Thành công tăng version một lần. Trường `version` trong body PATCH không thay thế `expectedVersion`. PUT giữ hợp đồng riêng: dùng `version` trong body.
 
 Response:
 ```json
@@ -651,7 +652,11 @@ Response:
 { "message": "Xóa (ẩn) món ăn thành công" }
 ```
 
-Gọi lại cho món đã ẩn vẫn trả 200. ID sai định dạng trả **422**, không tìm thấy món trả **404**. Sau khi ẩn, khách không thấy món trong danh mục, mở chi tiết nhận 404; Admin vẫn xem món qua danh sách quản trị. Có thể bán lại bằng PATCH `isActive: true`. Thao tác xác nhận trên giao diện thuộc phần FE.
+Gọi lại cho món đã ẩn vẫn trả 200. Mỗi thao tác ẩn tăng `version`, ngăn bản sửa cũ vô tình mở bán lại. ID sai định dạng trả **422**, không tìm thấy món trả **404**. Sau khi ẩn, khách không thấy món trong danh mục, mở chi tiết nhận 404; Admin vẫn xem món qua danh sách quản trị. Có thể bán lại bằng PATCH `isActive: true` kèm phiên bản mới. Thao tác xác nhận trên giao diện thuộc phần FE; đọc `GET /foods/:food_id/references` để biết các đơn liên quan.
+
+### Thực đơn đã lưu
+
+API Customer `/meal-plans` bổ sung lưu, đọc, cập nhật thực đơn trước checkout; xem [hợp đồng và cách kiểm tra](meal-plans.md). Tái sử dụng recommendation, cart và checkout hiện có.
 
 ## **5) Cart (/cart) - Customer**
 
@@ -1147,3 +1152,10 @@ Cart, Tracking, Health Profile, gợi ý thực đơn và tạo/sửa review đ�
 - Checkout đã có giữ/trừ kho bằng transaction, idempotency và job hủy online chưa trả sau 15 phút. Manager đã có API xác nhận/từ chối và tạo yêu cầu hoàn. IPN và hoàn tiền thật qua cổng thanh toán chưa tích hợp; không coi Paid thủ công là xác nhận thanh toán.
 - Gói tuần đã có API hủy ngày; món cố định sau checkout, không có chức năng đổi. Customer COD tự hủy chưa thu hoặc yêu cầu Manager duyệt phần đã thu. Manager có phân công bếp/shipper, bếp có Confirmed → Cooking → Ready, shipper có nhận/giao và ghi COD/Failed. Manager xử lý Failed/đối soát và job 24 giờ đã có cho COD. Luồng hủy online và tích hợp cổng thanh toán vẫn cần đồng bộ tiếp. Thông báo chuyển sang [email](email-notifications.md), không làm WebSocket hoặc API danh sách/đánh dấu đã đọc; cần bật worker và SMTP để gửi thật. Review đã có khóa Order–Delivery–Food, sửa trong 7 ngày, lọc sao/ảnh và Admin ẩn có lý do; database cũ cần chạy migration review trước khi dùng. Gợi ý/lựa chọn thực đơn trước checkout hiện chưa lưu MealPlan; các rule dinh dưỡng nâng cao còn cần triển khai.
 - Reset qua mã email chỉ chạy thực tế sau khi cấu hình SMTP; không cần URL reset hoặc trang frontend để test bằng Postman. Hướng dẫn DB/seed/email ở [auth-setup.md](auth-setup.md), giải thích 12 collection ở [database_schema.md](../../docs/database_schema.md).
+
+
+## B? sung backend 28/11/2026 ? Target v? b?ng ??n
+
+`GET /tracking/calories` v? `/tracking/calories/today` b? sung `pendingGoalChange` v? `scheduleNotice` (null khi kh?ng ch?). Trong tu?n hi?n t?i v?n d?ng Target c?; th?ng b?o l? ?M?c ti?u m?i s? b?t ??u ?p d?ng t? Th? Hai t?i?. Khi ??n h?n, tracking t? k?ch ho?t Target trong transaction v? ghi l?ch s? `GoalActivated`, kh?ng y?u c?u g?i health-metrics tr??c. G?i ? th?c ??n d?ng Target theo t?ng `plans[].date`, kh?ng d?ng m?t Target chung cho c? tu?n b?ng qua ng?y hi?u l?c.
+
+`GET /workspace/orders`: query `page` (m?c ??nh 1), `limit` (m?c ??nh 20, t?i ?a 100), `status` (tr?ng th?i ng?y giao), `from`/`to` (YYYY-MM-DD, hai ??u bao g?m), `search` (chu?i literal trong m? ??n). Response `{ result: [...], page, limit, total }`; total l? s? ng?y giao nh?n th?y sau l?c, kh?ng ph?i s? ??n g?i. Ph?n c?ng b?p/shipper lu?n ???c ?p d?ng c?ng b? l?c, tr??c ph?n trang. Gi? nguy?n whitelist tr??ng d? li?u theo vai tr?. S?p x?p ?n ??nh theo th?i ?i?m t?o ??n gi?m d?n, ID ??n, ng?y giao v? ID ng?y giao. Kh?ng c? d? li?u tr? m?ng r?ng v? total 0; query sai tr? 422.

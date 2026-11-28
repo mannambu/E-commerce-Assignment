@@ -13,15 +13,107 @@ import Sidebar from '@/components/dashboard/Sidebar';
 import Header from '@/components/dashboard/Header';
 import { Button } from '@/components/ui/Button';
 import api from '@/services/api';
+import { apiError } from '@/lib/admin';
 import CancellationRequestsModal from '@/components/workspace/CancellationRequestsModal';
 import CodReconciliationModal from '@/components/workspace/CodReconciliationModal';
 
+type StaffOption = { _id: string; username: string; email: string; role: string };
+
+type WorkspaceDelivery = {
+  orderId: string;
+  orderCode: string;
+  deliveryId: string;
+  date: string;
+  status: string;
+  packageType: string;
+  version: number;
+  hasFailedDeliveries?: boolean;
+  paymentMethod?: string;
+  codExpectedAmount?: number;
+  deliveryResult?: {
+    status: string;
+    reason?: string;
+    codCollectedAmount?: number;
+    codExpectedAmount?: number;
+    codDifference?: number;
+    evidenceUrls?: string[];
+  };
+  kitchenStaffIds?: string[];
+  assignedShipperId?: string;
+  codSettlement?: {
+    expectedAmount?: number;
+    collectedAmount?: number;
+    refundedAmount?: number;
+    pendingRefundAmount?: number;
+    balance?: number;
+    status?: string;
+  };
+  items: Array<{ name: string; quantity: number; mealSlot?: string }>;
+  deliveryAddress?: string;
+};
+
+type CancellationRequestItem = {
+  orderId: string;
+  orderCode: string;
+  orderStatus: string;
+  version: number;
+  request: {
+    _id: string;
+    scope: string;
+    reason: string;
+    requestedAt: string;
+    deliveryIds?: string[];
+  };
+};
+
+type ManagerModal =
+  | { kind: 'rejectOrder'; task: WorkspaceDelivery }
+  | { kind: 'assignKitchen'; task: WorkspaceDelivery }
+  | { kind: 'assignShipper'; task: WorkspaceDelivery }
+  | { kind: 'resolveFailure'; task: WorkspaceDelivery }
+  | {
+      kind: 'reconcileCod';
+      task: WorkspaceDelivery;
+      detail: {
+        version: number;
+        balance: number;
+        collectedAmount: number;
+        expectedAmount: number;
+        pendingRefundAmount: number;
+      };
+    }
+  | { kind: 'cancelDecision'; req: CancellationRequestItem; action: 'Approve' | 'Reject' }
+  | null;
+
+const statusPillClass = (status: string) => {
+  switch (status) {
+    case 'Completed':
+      return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
+    case 'Delivering':
+      return 'bg-blue-50 text-blue-700 border border-blue-200';
+    case 'Cooking':
+    case 'Ready':
+      return 'bg-amber-50 text-amber-800 border border-amber-200';
+    case 'Confirmed':
+      return 'bg-teal-50 text-teal-800 border border-teal-200';
+    case 'Failed':
+    case 'Rejected':
+    case 'Cancelled':
+      return 'bg-red-50 text-red-700 border border-red-200';
+    default:
+      return 'bg-slate-100 text-slate-700 border border-slate-200';
+  }
+};
+
 export default function ManagerWorkspace() {
-  const [orders, setOrders] = useState<any[]>([]);
-  const [staffs, setStaffs] = useState<any[]>([]);
+  const [orders, setOrders] = useState<WorkspaceDelivery[]>([]);
+  const [staffs, setStaffs] = useState<StaffOption[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
 
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [showCodModal, setShowCodModal] = useState(false);
@@ -32,37 +124,45 @@ export default function ManagerWorkspace() {
   const fetchWorkspaceOrders = async () => {
     try {
       setLoading(true);
-      const [ordRes, staffRes] = await Promise.allSettled([
-        api.get('/workspace/orders'),
-        api.get('/workspace/staff')
+      setError('');
+      const [ordRes, kitchenRes, deliveryRes] = await Promise.all([
+        api.get('/workspace/orders?page=1&limit=100'),
+        api.get('/workspace/staff?role=Kitchen%20Staff&page=1&limit=100'),
+        api.get('/workspace/staff?role=Delivery%20Staff&page=1&limit=100')
       ]);
 
-      if (ordRes.status === 'fulfilled') setOrders(ordRes.value.data?.result || []);
-      if (staffRes.status === 'fulfilled') setStaffs(staffRes.value.data?.result || []);
+      setOrders(Array.isArray(ordRes.data?.result) ? ordRes.data.result : []);
+      setStaffs([
+        ...(Array.isArray(kitchenRes.data?.result) ? kitchenRes.data.result : []),
+        ...(Array.isArray(deliveryRes.data?.result) ? deliveryRes.data.result : [])
+      ]);
     } catch (err) {
       console.error('Lỗi tải dữ liệu vận hành:', err);
+      setError(apiError(err));
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchWorkspaceOrders();
+    void fetchWorkspaceOrders();
   }, []);
 
   const handleOrderDecision = async (orderId: string, status: 'Confirmed' | 'Rejected', version: number) => {
     try {
-      setIsSubmitting(true);
+      setBusy(true);
+      setError('');
       await api.patch(`/orders/${orderId}/decision`, {
         status,
-        version: version || 0,
-        reason: status === 'Rejected' ? 'Bếp quá tải hoặc không đáp ứng' : undefined
+        version,
+        ...(status === 'Rejected' ? { reason: 'Bếp quá tải hoặc không đáp ứng' } : {})
       });
-      fetchWorkspaceOrders();
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Thao tác quyết định đơn thất bại');
+      setSuccess(status === 'Confirmed' ? 'Đã xác nhận đơn hàng.' : 'Đã từ chối đơn hàng.');
+      await fetchWorkspaceOrders();
+    } catch (err) {
+      setError(apiError(err));
     } finally {
-      setIsSubmitting(false);
+      setBusy(false);
     }
   };
 
@@ -73,22 +173,23 @@ export default function ManagerWorkspace() {
       ? `/orders/${assigningOrder.orderId}/deliveries/${assigningOrder.deliveryId || assigningOrder._id}/shipper-assignment`
       : `/orders/${assigningOrder.orderId}/deliveries/${assigningOrder.deliveryId || assigningOrder._id}/kitchen-assignment`;
 
-    const payload: any = {
-      version: assigningOrder.version || 0,
+    const payload = {
+      version: assigningOrder.version,
       reason: isShipper ? 'Phân công Shipper giao hàng' : 'Phân công nhân viên Bếp'
     };
 
-    if (isShipper) payload.assignedShipperId = selectedStaffId;
-    else payload.kitchenStaffIds = [selectedStaffId];
-
     try {
       setIsSubmitting(true);
-      await api.patch(endpoint, payload);
+      setError('');
+      await api.patch(endpoint, isShipper
+        ? { ...payload, assignedShipperId: selectedStaffId }
+        : { ...payload, kitchenStaffIds: [selectedStaffId] });
+      setSuccess(isShipper ? 'Đã phân công nhân viên giao hàng.' : 'Đã phân công nhân viên bếp.');
       setAssigningOrder(null);
       setSelectedStaffId('');
-      fetchWorkspaceOrders();
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Phân công thất bại');
+      await fetchWorkspaceOrders();
+    } catch (err) {
+      setError(apiError(err));
     } finally {
       setIsSubmitting(false);
     }
@@ -96,12 +197,20 @@ export default function ManagerWorkspace() {
 
   const filteredOrders = orders.filter((o) => {
     const matchesStatus = filterStatus === 'all' || o.status === filterStatus;
+    const q = searchTerm.trim().toLowerCase();
     const matchesSearch =
-      searchTerm === '' ||
-      o.orderId?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      o.deliveryAddress?.toLowerCase().includes(searchTerm.toLowerCase());
+      !q ||
+      o.orderCode?.toLowerCase().includes(q) ||
+      o.orderId?.toLowerCase().includes(q) ||
+      o.deliveryAddress?.toLowerCase().includes(q);
     return matchesStatus && matchesSearch;
   });
+
+  const needsCodReconcile = (o: WorkspaceDelivery) =>
+    o.paymentMethod === 'COD' &&
+    ((o.codSettlement?.balance ?? 0) !== 0 ||
+      (o.codSettlement?.pendingRefundAmount ?? 0) > 0 ||
+      (o.deliveryResult?.codDifference ?? 0) !== 0);
 
   return (
     // h-screen overflow-hidden giữ cho khung cố định chiều cao màn hình
@@ -134,6 +243,16 @@ export default function ManagerWorkspace() {
               <Scale size={14} className="mr-1.5 text-purple-600" /> Sự cố & Đối soát COD
             </Button>
           </div>
+          {error && (
+            <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-800">
+              {error}
+            </div>
+          )}
+          {success && (
+            <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-medium text-emerald-800">
+              {success}
+            </div>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-4 justify-between items-stretch sm:items-center bg-white/90 backdrop-blur-md p-4 rounded-3xl border border-white/80 shadow-xs">
             <div className="flex items-center gap-2 overflow-x-auto">
@@ -179,7 +298,7 @@ export default function ManagerWorkspace() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pb-12">
               {filteredOrders.map((order) => {
-                const deliveryId = order.deliveryId || order._id;
+                const deliveryId = order.deliveryId;
                 const isCancelledOrRejected = order.status === 'Cancelled' || order.status === 'Rejected';
                 
                 return (

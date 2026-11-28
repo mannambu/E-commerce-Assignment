@@ -14,7 +14,7 @@ export default function KitchenWorkspace() {
   const fetchKitchenOrders = async () => {
     try {
       setLoading(true);
-      const res = await api.get('/workspace/orders');
+      const res = await api.get('/workspace/orders?page=1&limit=100');
       setOrders(res.data?.result || []);
     } catch (err) {
       console.error('Lỗi tải danh sách bếp:', err);
@@ -111,7 +111,7 @@ export default function KitchenWorkspace() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pb-12">
               {filteredOrders.map((order) => {
-                const deliveryId = order.deliveryId || order._id;
+                const deliveryId = order.deliveryId;
                 const isProcessing = updatingId === deliveryId;
 
                 return (
@@ -150,8 +150,8 @@ export default function KitchenWorkspace() {
                       </div>
 
                       <div className="flex justify-between text-xs text-gray-400 font-semibold">
-                        <span>Ngày giao: {order.deliveryDate || 'Hôm nay'}</span>
-                        <span>Bữa: {order.mealSlot || 'Trưa'}</span>
+                        <span>Ngày giao: {order.date || 'Hôm nay'}</span>
+                        <span>Bữa: {[...new Set((order.items || []).map((item: any) => item.mealSlot).filter(Boolean))].join(', ') || 'Trưa'}</span>
                       </div>
                     </div>
 

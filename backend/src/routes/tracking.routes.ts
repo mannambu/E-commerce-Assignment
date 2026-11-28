@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { accessTokenValidator, isCustomerValidator } from '~/middlewares/users.middlewares'
-import { addCaloriesValidator, updateWeightValidator } from '~/middlewares/tracking.middlewares'
+import { addCaloriesValidator, getWeightHistoryValidator, updateWeightValidator } from '~/middlewares/tracking.middlewares'
 import {
   addCaloriesController,
   getDailyCaloriesController,
@@ -14,7 +14,7 @@ const trackingRouter = Router()
 trackingRouter.use(accessTokenValidator, isCustomerValidator)
 
 trackingRouter.put('/weight', updateWeightValidator, wrapRequestHandler(updateWeightController))
-trackingRouter.get('/weight-history', wrapRequestHandler(getWeightHistoryController))
+trackingRouter.get('/weight-history', getWeightHistoryValidator, wrapRequestHandler(getWeightHistoryController))
 trackingRouter.post('/calories', addCaloriesValidator, wrapRequestHandler(addCaloriesController))
 trackingRouter.get('/calories', wrapRequestHandler(getDailyCaloriesController))
 trackingRouter.get('/calories/today', wrapRequestHandler(getTodayCaloriesController))

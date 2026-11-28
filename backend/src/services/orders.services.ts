@@ -1,3 +1,4 @@
+import { summarizeDeliveries } from '~/utils/order-status'
 import { adminExceptionReason } from '~/utils/permissions'
 import { ClientSession, ObjectId } from 'mongodb'
 import { createHash } from 'node:crypto'
@@ -459,6 +460,7 @@ class OrdersService {
         const costs = new Map(costFoods.map((food) => [String(food._id), food.cost_price]))
         for (const day of order.deliveries)
           for (const item of day.items) Object.assign(item, costSnapshot(item.price, costs.get(String(item.foodId))))
+        order.deliverySummary = summarizeDeliveries(order.deliveries)
         await databaseService.orders.insertOne(order, { session })
         await cartService.finishCheckout(
           userId,
@@ -599,6 +601,7 @@ class OrdersService {
             cancelledBy,
             cancelledAt,
             deliveries,
+            deliverySummary: summarizeDeliveries(deliveries),
             inventoryHold: order.inventoryHold,
             hasFailedDeliveries: false
           },
@@ -725,7 +728,7 @@ class OrdersService {
       const result = await databaseService.orders.updateOne(
         { _id: order._id, status: order.status, version: order.version },
         {
-          $set: { status: payload.status, deliveries },
+          $set: { status: payload.status, deliveries, deliverySummary: summarizeDeliveries(deliveries) },
           $push: { statusHistory: { status: payload.status, changedAt, actorId: admin._id, reason } },
           $inc: { version: 1 },
           $currentDate: { updatedAt: true }

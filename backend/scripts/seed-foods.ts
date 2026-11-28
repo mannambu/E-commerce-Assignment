@@ -28,10 +28,11 @@ const SAMPLE_FOODS: Food[] = [
     description: 'Fresh salmon fillet grilled with asparagus and lemon sauce',
     images: ['salmon-asparagus.jpg'],
     price: 125000,
+    cost_price: 68000,
     calories: 420,
     nutrition: { protein: 40, carb: 15, fat: 20 },
     ingredients: [
-      { name: 'Salmon', allergyTags: ['Shellfish'] },
+      { name: 'Salmon', allergyTags: ['Fish'] },
       { name: 'Asparagus', allergyTags: [] },
       { name: 'Lemon', allergyTags: [] }
     ],
@@ -76,10 +77,11 @@ const SAMPLE_FOODS: Food[] = [
     description: 'Grilled sea bass fillet with brown rice and steamed vegetables',
     images: ['fish-bowl.jpg'],
     price: 78000,
+    cost_price: 38000,
     calories: 410,
     nutrition: { protein: 38, carb: 45, fat: 10 },
     ingredients: [
-      { name: 'Sea Bass', allergyTags: ['Shellfish'] },
+      { name: 'Sea Bass', allergyTags: ['Fish'] },
       { name: 'Brown Rice', allergyTags: [] },
       { name: 'Zucchini', allergyTags: [] }
     ],
@@ -435,25 +437,58 @@ async function runSeed() {
     const db = client.db(dbname)
     const foodCollection = db.collection(process.env.DB_FOODS_COLLECTION || 'foods')
 
+    const foodsWithCosts = SAMPLE_FOODS.map(
+      (food) =>
+        new Food({
+          ...food,
+          cost_price: food.cost_price ?? Math.round((food.price * 0.48) / 1000) * 1000
+        })
+    )
+
     const existingFoods = await foodCollection
       .find({
         name: {
-          $in: SAMPLE_FOODS.map((food) => food.name)
+          $in: foodsWithCosts.map((food) => food.name)
         }
       })
-      .project({ name: 1 })
+      .project({ name: 1, cost_price: 1, ingredients: 1 })
       .toArray()
 
+    // Idempotent hygiene: fix legacy Fish/Shellfish allergen tags & populate missing cost_price
+    let syncedCount = 0
+    const existingByName = new Map(existingFoods.map((food) => [food.name, food]))
+    for (const seedFood of foodsWithCosts) {
+      const current = existingByName.get(seedFood.name)
+      if (!current) continue
+      const updates: Record<string, unknown> = {}
+      if (current.cost_price == null && seedFood.cost_price != null) {
+        updates.cost_price = seedFood.cost_price
+      }
+      const hasLegacyFishShellfish =
+        Array.isArray(current.ingredients) &&
+        current.ingredients.some(
+          (ing: { name?: string; allergyTags?: string[] }) =>
+            (ing.name === 'Salmon' || ing.name === 'Sea Bass') && ing.allergyTags?.includes('Shellfish')
+        )
+      if (hasLegacyFishShellfish) {
+        updates.ingredients = seedFood.ingredients
+      }
+      if (Object.keys(updates).length > 0) {
+        await foodCollection.updateOne({ _id: current._id }, { $set: updates, $currentDate: { updatedAt: true } })
+        syncedCount += 1
+      }
+    }
+
     const existingNames = new Set(existingFoods.map((food) => food.name))
-    const foodsToInsert = SAMPLE_FOODS.filter((food) => !existingNames.has(food.name))
+    const foodsToInsert = foodsWithCosts.filter((food) => !existingNames.has(food.name))
 
     if (foodsToInsert.length === 0) {
-      console.log('ℹ️ Không có món mới để insert. Dữ liệu seed đã tồn tại theo tên món.')
+      console.log(`ℹ️ Không có món mới để insert (đã đồng bộ ${syncedCount} món hiện có).`)
       return
     }
 
     const result = await foodCollection.insertMany(foodsToInsert)
-    console.log(`✅ Successfully inserted ${result.insertedCount} foods into the database`)
+    console.log(`✅ Successfully inserted ${result.insertedCount} foods (synced ${syncedCount} existing) into the database`)
 
     // Display summary
     console.log('\n📊 Inserted Foods Summary:')

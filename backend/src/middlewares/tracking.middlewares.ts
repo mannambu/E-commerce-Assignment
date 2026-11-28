@@ -18,10 +18,43 @@ export const updateWeightValidator = validate(
         errorMessage: 'Cân nặng là bắt buộc'
       },
       isFloat: {
-        options: { min: 30, max: 300 },
-        errorMessage: 'Cân nặng phải từ 30kg đến 300kg'
+        options: { min: 25, max: 300 },
+        errorMessage: 'Cân nặng phải từ 25 đến 300 kg (25–300 kg)'
       },
       toFloat: true
+    },
+    note: {
+      in: ['body'],
+      optional: true,
+      isString: {
+        errorMessage: 'Ghi chú phải là chuỗi'
+      },
+      trim: true,
+      isLength: {
+        options: { max: 300 },
+        errorMessage: 'Ghi chú tối đa 300 ký tự'
+      }
+    },
+    confirmAbnormalChange: {
+      in: ['body'],
+      optional: true,
+      isBoolean: {
+        errorMessage: 'confirmAbnormalChange phải là boolean'
+      },
+      toBoolean: true
+    }
+  })
+)
+
+export const getWeightHistoryValidator = validate(
+  checkSchema({
+    range: {
+      in: ['query'],
+      optional: true,
+      isIn: {
+        options: [['30d', '3m', 'all']],
+        errorMessage: 'range phải là 30d, 3m hoặc all'
+      }
     }
   })
 )

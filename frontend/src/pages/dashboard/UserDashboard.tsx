@@ -25,14 +25,28 @@ import api from '@/services/api';
 import { useCart } from '@/context/CartContext';
 import { cn } from '@/lib/utils';
 
-type OrderStatus = 'Pending' | 'Confirmed' | 'Cooking' | 'Delivering' | 'Completed' | 'Cancelled';
+type OrderStatus = 'Pending' | 'Confirmed' | 'Cooking' | 'Ready' | 'Delivering' | 'Completed' | 'Failed' | 'Cancelled' | 'Rejected';
+
+type OrderDeliveryItem = {
+  _id?: string;
+  foodId?: string;
+  itemId?: string;
+  foodName?: string;
+  name?: string;
+  price?: number;
+  quantity?: number;
+  image?: string;
+  mealSlot?: string;
+};
 
 type OrderDelivery = {
   _id?: string;
+  date?: string;
   deliveryDate?: string;
   mealSlot?: string;
   status?: string;
   shipperId?: string;
+  items?: OrderDeliveryItem[];
 };
 
 type OrderStatusHistory = {
@@ -44,6 +58,7 @@ type OrderStatusHistory = {
 
 type UserOrder = {
   _id: string;
+  orderCode?: string;
   status: OrderStatus;
   grandTotal: number;
   packageType: 'ONE_DAY' | 'WEEKLY_7D';
@@ -51,19 +66,26 @@ type UserOrder = {
   deliveryAddress?: string;
   deliveryDate?: string;
   note?: string;
-  items?: Array<{
-    itemId?: string;
-    name?: string;
-    price?: number;
-    quantity?: number;
-    image?: string;
-  }>;
+  deliverySummary?: {
+    totalDays: number;
+    deliveredDays: number;
+    cancelledDays: number;
+    failedDays: number;
+    pendingDays: number;
+  };
   deliveries?: OrderDelivery[];
   statusHistory?: OrderStatusHistory[];
   createdAt?: string;
   payment?: {
     method?: 'COD' | 'VNPay' | 'MoMo';
-    status?: 'Pending' | 'Paid' | 'Failed';
+    status?: 'Pending' | 'Paid' | 'Failed' | 'PartiallyRefunded' | 'Refunded';
+  };
+  amounts?: {
+    payableTotal: number;
+    amountDue: number;
+    paidAmount: number;
+    refundedAmount: number;
+    pendingRefundAmount: number;
   };
 };
 
@@ -153,8 +175,9 @@ export default function UserDashboard() {
         setOrders(ordersRes.value.data.result);
       }
 
-      if (weightHistRes.status === 'fulfilled' && Array.isArray(weightHistRes.value.data?.result)) {
-        const wList = weightHistRes.value.data.result;
+      if (weightHistRes.status === 'fulfilled') {
+        const raw = weightHistRes.value.data?.result;
+        const wList = Array.isArray(raw) ? raw : Array.isArray(raw?.series) ? raw.series : [];
         if (wList.length > 0) {
           const start = Number(wList[0]?.weightKg || wList[0]?.weight || 0);
           const current = Number(wList[wList.length - 1]?.weightKg || wList[wList.length - 1]?.weight || 0);
@@ -218,25 +241,56 @@ export default function UserDashboard() {
     }
   };
 
+  const extractOrderItems = (order: UserOrder) => {
+    const fromDeliveries = (order.deliveries || []).flatMap((del) =>
+      (del.items || []).map((item) => ({
+        foodId: String(item.foodId || item.itemId || ''),
+        name: item.foodName || item.name || 'Món ăn FitBite',
+        price: item.price || 0,
+        quantity: item.quantity || 1,
+        image: item.image || 'https://picsum.photos/seed/food/200/200',
+        date: del.date || del.deliveryDate,
+        mealSlot: item.mealSlot || del.mealSlot
+      }))
+    );
+    return fromDeliveries;
+  };
+
   // Re-order handler
   const handleReOrder = async (order: UserOrder) => {
-    if (!order.items || order.items.length === 0) {
+    const flatItems = extractOrderItems(order);
+    const aggregated = new Map<string, { id: string; name: string; price: number; image: string; quantity: number }>();
+    for (const it of flatItems) {
+      if (!it.foodId) continue;
+      const existing = aggregated.get(it.foodId);
+      if (existing) {
+        existing.quantity += it.quantity;
+      } else {
+        aggregated.set(it.foodId, {
+          id: it.foodId,
+          name: it.name,
+          price: it.price,
+          image: it.image,
+          quantity: it.quantity
+        });
+      }
+    }
+
+    if (aggregated.size === 0) {
       navigate('/food-catalog');
       return;
     }
 
-    for (const it of order.items) {
-      if (it.itemId) {
-        await addItem(
-          {
-            id: it.itemId,
-            name: it.name || 'Món ăn',
-            price: it.price || 0,
-            image: it.image || 'https://picsum.photos/seed/food/200/200'
-          },
-          it.quantity || 1
-        );
-      }
+    for (const item of aggregated.values()) {
+      await addItem(
+        {
+          id: item.id,
+          name: item.name,
+          price: item.price,
+          image: item.image
+        },
+        item.quantity
+      );
     }
     navigate('/cart');
   };
@@ -504,7 +558,7 @@ export default function UserDashboard() {
                           </td>
                           <td className="py-4">{renderStatusBadge(order.status)}</td>
                           <td className="py-4 text-sm font-black text-gray-900">
-                            {Number(order.grandTotal || 0).toLocaleString('vi-VN')}đ
+                            {Number(order.amounts?.payableTotal ?? order.grandTotal ?? 0).toLocaleString('vi-VN')}đ
                           </td>
                           <td className="py-4 text-right space-x-2">
                             <Button
@@ -593,8 +647,13 @@ export default function UserDashboard() {
               <div className="text-right">
                 <p className="text-xs text-gray-400 font-bold uppercase">Tổng thanh toán</p>
                 <p className="text-lg font-black text-orange-600">
-                  {Number(selectedOrder.grandTotal || 0).toLocaleString('vi-VN')}đ
+                  {Number(selectedOrder.amounts?.payableTotal ?? selectedOrder.grandTotal ?? 0).toLocaleString('vi-VN')}đ
                 </p>
+                {selectedOrder.amounts && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Còn phải thu: {Number(selectedOrder.amounts.amountDue || 0).toLocaleString('vi-VN')}đ
+                  </p>
+                )}
               </div>
             </div>
 
@@ -602,36 +661,38 @@ export default function UserDashboard() {
             <div className="space-y-3">
               <h4 className="font-bold text-sm text-gray-900 uppercase tracking-wide">Món ăn trong đơn</h4>
               <div className="divide-y divide-gray-100 border border-gray-100 rounded-2xl p-2">
-                {selectedOrder.items && selectedOrder.items.length > 0 ? (
-                  selectedOrder.items.map((item, idx) => (
+                {(() => {
+                  const detailItems = extractOrderItems(selectedOrder);
+                  if (detailItems.length === 0) {
+                    return <p className="p-4 text-xs text-gray-400 text-center">Không có danh sách món chi tiết.</p>;
+                  }
+                  return detailItems.map((item, idx) => (
                     <div key={idx} className="p-3 flex items-center justify-between gap-4">
                       <div className="flex items-center gap-3">
                         <img
                           src={item.image || 'https://picsum.photos/seed/item/100/100'}
-                          alt={item.name || 'Món'}
+                          alt={item.name}
                           className="w-12 h-12 rounded-xl object-cover border border-gray-100"
                         />
                         <div>
-                          <p className="font-bold text-sm text-gray-900">{item.name || 'Món ăn FitBite'}</p>
+                          <p className="font-bold text-sm text-gray-900">{item.name}</p>
                           <p className="text-xs text-gray-500">
                             Số lượng: {item.quantity || 1} x {Number(item.price || 0).toLocaleString('vi-VN')}đ
                           </p>
                         </div>
                       </div>
 
-                      {selectedOrder.status === 'Completed' && item.itemId && (
+                      {selectedOrder.status === 'Completed' && item.foodId && (
                         <Link
-                          to={`/food/${item.itemId}#review`}
+                          to={`/food/${item.foodId}#review`}
                           className="text-xs font-bold text-orange-600 hover:underline"
                         >
                           Đánh giá món
                         </Link>
                       )}
                     </div>
-                  ))
-                ) : (
-                  <p className="p-4 text-xs text-gray-400 text-center">Không có danh sách món chi tiết.</p>
-                )}
+                  ));
+                })()}
               </div>
             </div>
 
@@ -639,20 +700,27 @@ export default function UserDashboard() {
             {selectedOrder.deliveries && selectedOrder.deliveries.length > 0 && (
               <div className="space-y-3">
                 <h4 className="font-bold text-sm text-gray-900 uppercase tracking-wide">
-                  Lịch trình các đợt giao ({selectedOrder.deliveries.length} lượt)
+                  Lịch trình các đợt giao ({selectedOrder.deliveries.length} lượt
+                  {selectedOrder.deliverySummary
+                    ? ` · Đã giao ${selectedOrder.deliverySummary.deliveredDays}/${selectedOrder.deliverySummary.totalDays}`
+                    : ''}
+                  )
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {selectedOrder.deliveries.map((del, idx) => (
-                    <div key={idx} className="p-3 rounded-xl bg-gray-50 border border-gray-100 text-xs flex justify-between items-center">
-                      <div className="flex items-center gap-2">
-                        <Calendar size={14} className="text-gray-400" />
-                        <span className="font-bold">
-                          {del.deliveryDate ? new Date(del.deliveryDate).toLocaleDateString('vi-VN') : `Lượt ${idx + 1}`}
-                        </span>
+                  {selectedOrder.deliveries.map((del, idx) => {
+                    const rawDate = del.date || del.deliveryDate;
+                    return (
+                      <div key={idx} className="p-3 rounded-xl bg-gray-50 border border-gray-100 text-xs flex justify-between items-center">
+                        <div className="flex items-center gap-2">
+                          <Calendar size={14} className="text-gray-400" />
+                          <span className="font-bold">
+                            {rawDate || `Lượt ${idx + 1}`}
+                          </span>
+                        </div>
+                        <span className="font-bold text-orange-600">{del.status || 'Chờ giao'}</span>
                       </div>
-                      <span className="font-bold text-orange-600">{del.status || 'Chờ giao'}</span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

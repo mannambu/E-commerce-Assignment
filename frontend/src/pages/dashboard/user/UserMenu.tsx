@@ -48,6 +48,7 @@ interface MealSlotItem {
 interface DayPlan {
   day: number;
   date: string;
+  targetCalories: number;
   totalCalories: number;
   totalPrice?: number;
   nutrition?: {
@@ -109,7 +110,7 @@ export default function UserMenu() {
       setErrorStatus('none');
       setErrorMessage('');
 
-      const res = await api.post(`/users/recommendations/meals?t=${Date.now()}`, { days });
+      const res = await api.post('/users/recommendations/meals', { days });
       const result: RecommendationResponse = res.data?.result;
 
       if (!result || !result.plans || result.plans.length === 0) {
@@ -156,8 +157,8 @@ export default function UserMenu() {
       ? data?.plans?.[0]
       : data?.plans?.[selectedDayIndex] || data?.plans?.[0];
 
-  const targetCalories = data?.targetCalories || user?.healthProfile?.targetCalories || 2468;
-  const currentTotalCalories = currentPlan?.totalCalories || 2125;
+  const targetCalories = currentPlan?.targetCalories ?? data?.targetCalories ?? user?.healthProfile?.targetCalories ?? 0;
+  const currentTotalCalories = currentPlan?.totalCalories ?? 0;
   const caloDelta = currentTotalCalories - targetCalories;
   const caloPercentage = targetCalories > 0 ? Math.round((currentTotalCalories / targetCalories) * 100) : 86;
 
@@ -509,20 +510,21 @@ export default function UserMenu() {
                   
                   {/* CỘT TRÁI (5 CỘT): KHỐI CAM HIGHLIGHT THÔNG TIN CALO */}
                   <div className="md:col-span-5 flex">
-                    <div className="w-full bg-orange-50/80 border border-orange-200/80 p-4 px-5 rounded-2xl flex flex-col justify-center gap-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 bg-orange-500 text-white text-xs font-bold px-3 py-1 rounded-full shadow-xs">
-                          <Flame size={14} /> Target: {targetCalories} kcal
+                    <div className="w-full bg-orange-50/80 border border-orange-200/80 p-3 sm:p-3.5 rounded-2xl flex flex-col justify-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="inline-flex items-center gap-1.5 bg-orange-500 text-white text-[11px] font-bold px-2.5 py-1 rounded-full shadow-xs">
+                          <Flame size={13} className="shrink-0" />
+                          <span>Target: {targetCalories} kcal</span>
                         </span>
-                        <span className={`text-xs font-bold ${isDeviationSoft ? 'text-orange-600' : 'text-emerald-600'}`}>
+                        <span className={`text-[11px] leading-tight font-bold ${isDeviationSoft ? 'text-orange-600' : 'text-emerald-600'}`}>
                           {caloPercentage}% mục tiêu ({caloDelta > 0 ? `+${caloDelta}` : caloDelta} kcal)
                         </span>
                       </div>
 
-                      <div className="flex items-baseline gap-2 pt-1 border-t border-orange-200/50">
-                        <span className="text-xs font-bold uppercase text-slate-500">TỔNG CALO NGÀY:</span>
-                        <span className="text-2xl font-black text-slate-900 font-mono">
-                          {currentTotalCalories} <span className="text-xs font-bold text-slate-400">kcal</span>
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pt-2 border-t border-orange-200/50">
+                        <span className="text-[11px] font-bold uppercase text-slate-500">TỔNG CALO NGÀY:</span>
+                        <span className="text-xl font-black text-slate-900 font-mono">
+                          {currentTotalCalories} <span className="text-[11px] font-bold text-slate-400">kcal</span>
                         </span>
                       </div>
                     </div>

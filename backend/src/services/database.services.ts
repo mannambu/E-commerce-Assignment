@@ -18,13 +18,20 @@ const { uri, dbName } = getDatabaseConfig()
 class DatabaseService {
   private client = new MongoClient(uri)
   private db = this.client.db(dbName)
+  private connected = false
+
+  isConnected() {
+    return this.connected
+  }
 
   async connect() {
     await this.db.command({ ping: 1 })
+    this.connected = true
     console.log('Connected to MongoDB')
   }
 
   async close() {
+    this.connected = false
     await this.client.close()
   }
 

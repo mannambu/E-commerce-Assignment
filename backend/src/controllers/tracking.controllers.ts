@@ -7,6 +7,8 @@ import trackingService from '~/services/tracking.services'
 type UpdateWeightBody = {
   date: string
   weightKg: number
+  note?: string
+  confirmAbnormalChange?: boolean
 }
 
 type AddCaloriesBody = {
@@ -31,8 +33,9 @@ export const updateWeightController = async (
 
 export const getWeightHistoryController = async (req: Request, res: Response) => {
   const decoded_authorization = (req as unknown as { decoded_authorization: TokenPayload }).decoded_authorization
+  const range = typeof req.query.range === 'string' ? (req.query.range as '30d' | '3m' | 'all') : undefined
 
-  const result = await trackingService.getWeightHistory(decoded_authorization.user_id)
+  const result = await trackingService.getWeightHistory(decoded_authorization.user_id, range)
 
   return res.status(HTTP_STATUS.OK).json({
     message: 'Lấy lịch sử cân nặng thành công',

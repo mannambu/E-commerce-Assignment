@@ -4,7 +4,7 @@ import { CODReconciliationReqBody, FailureResolutionReqBody } from '~/models/req
 import Order, { DeliveryPeriod } from '~/models/schemas/Order.schema'
 import Transaction from '~/models/schemas/Transaction.schema'
 import { AccountStatus, UserRole } from '~/models/schemas/User.schema'
-import { aggregateOrderStatus } from '~/utils/order-status'
+import { aggregateOrderStatus, summarizeDeliveries } from '~/utils/order-status'
 import database from './database.services'
 import { codDayLedger, readCODLedger, refreshCODSummary } from './cod-ledger.services'
 import { pendingNotificationEmail } from '~/utils/notification-email'
@@ -397,6 +397,7 @@ class ManagerOperationsService {
       {
         $set: {
           deliveries: order.deliveries,
+          deliverySummary: summarizeDeliveries(order.deliveries),
           status: order.status,
           statusHistory: order.statusHistory,
           hasFailedDeliveries: order.hasFailedDeliveries,

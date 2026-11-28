@@ -20,7 +20,7 @@ export default function DeliveryWorkspace() {
   const fetchDeliveryOrders = async () => {
     try {
       setLoading(true);
-      const res = await api.get('/workspace/orders');
+      const res = await api.get('/workspace/orders?page=1&limit=100');
       setOrders(res.data?.result || []);
     } catch (err) {
       console.error('Lỗi tải danh sách giao hàng:', err);
@@ -36,7 +36,7 @@ export default function DeliveryWorkspace() {
   const handleStartDelivering = async (order: any) => {
     try {
       setIsSubmitting(true);
-      await api.patch(`/orders/${order.orderId}/deliveries/${order.deliveryId || order._id}/shipper-status`, {
+      await api.patch(`/orders/${order.orderId}/deliveries/${order.deliveryId}/shipper-status`, {
         status: 'Delivering',
         version: order.version || 0
       });
@@ -50,7 +50,7 @@ export default function DeliveryWorkspace() {
 
   const handleCompleteDelivery = async (status: 'Completed' | 'Failed') => {
     if (!selectedOrder) return;
-    const deliveryId = selectedOrder.deliveryId || selectedOrder._id;
+    const deliveryId = selectedOrder.deliveryId;
 
     let evidenceUrls: string[] = [];
     if (status === 'Failed' && evidenceFile) {

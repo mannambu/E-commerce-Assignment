@@ -43,6 +43,13 @@ export const commerceSettingsValidator = validate(
       custom: { options: (value) => !Array.isArray(value) },
       isInt: { options: { min: 0, max: 1 }, errorMessage: 'Chốt trong ngày giao (0) hoặc ngày trước đó (1)' },
       toInt: true
+    },
+    loseFatDeficitPercent: {
+      in: ['body'],
+      optional: true,
+      custom: { options: (value) => !Array.isArray(value) },
+      isFloat: { options: { min: 15, max: 20 }, errorMessage: 'Mức thâm hụt giảm cân phải từ 15% đến 20%' },
+      toFloat: true
     }
   })
 )

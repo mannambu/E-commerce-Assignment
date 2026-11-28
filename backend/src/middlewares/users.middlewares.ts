@@ -422,6 +422,17 @@ export const healthProfileIntakeValidator = validate(
         },
         toFloat: true
       },
+      targetWeightKg: {
+        optional: true,
+        isFloat: {
+          errorMessage: 'Cân nặng mục tiêu phải từ 25 đến 300 kg',
+          options: {
+            min: 25,
+            max: 300
+          }
+        },
+        toFloat: true
+      },
       activityLevel: {
         notEmpty: {
           errorMessage: USERS_MESSAGES.ACTIVITY_LEVEL_IS_REQUIRED

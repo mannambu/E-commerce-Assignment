@@ -1,12 +1,13 @@
 import { Filter, ObjectId } from 'mongodb'
 import { escapeRegExp } from 'lodash'
 import HTTP_STATUS from '~/constants/httpStatus'
-import { ErrorWithStatus } from '~/models/Errors'
+import { ConfirmationRequiredError, ErrorWithStatus } from '~/models/Errors'
 import Food from '~/models/schemas/Food.schema'
-import { CreateFoodReqBody, UpdateFoodReqBody } from '~/models/requests/Food.request'
+import { CreateFoodReqBody, ReplaceFoodReqBody, UpdateFoodReqBody } from '~/models/requests/Food.request'
 import { normalizeSearchText } from '~/models/schemas/common'
 import { HealthGoal, UserRole } from '~/models/schemas/User.schema'
 import databaseService from './database.services'
+import { checkAtwaterCalories } from '~/utils/atwater'
 import { costSnapshot } from '~/utils/food-cost'
 
 type GetFoodsQuery = {
@@ -52,8 +53,10 @@ function withAvailability(food: Food, isAdmin = false) {
   const availableQuantity = Math.max(0, food.stock - (food.reservedStock ?? 0))
   const visible = { ...food }
   if (!isAdmin) delete visible.cost_price
+  const status = !food.isActive ? 'hidden' : availableQuantity <= 0 ? 'oos' : 'on_sale'
   return {
     ...visible,
+    status,
     availability: {
       isActive: food.isActive,
       availableQuantity,
@@ -341,8 +344,39 @@ class FoodService {
     return { ...withAvailability(food, isAdmin), allergyWarning: allergyWarning(food, allergyContext) }
   }
 
-  async createFood(payload: CreateFoodReqBody) {
+  async getFoodReferences(food_id: string) {
+    if (!ObjectId.isValid(food_id)) {
+      throw new ErrorWithStatus({
+        message: 'ID món ăn không hợp lệ',
+        status: HTTP_STATUS.BAD_REQUEST
+      })
+    }
+    const foodObjectId = new ObjectId(food_id)
+    const [referencedOrdersCount, pendingOrdersCount] = await Promise.all([
+      databaseService.orders.countDocuments({ 'deliveries.items.foodId': foodObjectId }),
+      databaseService.orders.countDocuments({
+        'deliveries.items.foodId': foodObjectId,
+        status: { $in: ['Pending', 'Confirmed', 'Cooking', 'Ready', 'Delivering'] }
+      })
+    ])
+    return {
+      referencedOrdersCount,
+      pendingOrdersCount,
+      hasOrders: referencedOrdersCount > 0
+    }
+  }
+
+  async createFood(payload: CreateFoodReqBody, actorId?: string) {
     if (payload.cost_price != null) costSnapshot(payload.price, payload.cost_price)
+    const atwater = checkAtwaterCalories(payload.calories, payload.nutrition)
+    if (atwater.mismatch && !payload.confirmCalorieMismatch) {
+      throw new ConfirmationRequiredError({
+        message: atwater.message || 'Cảnh báo lệch calo Atwater (>10%)',
+        status: HTTP_STATUS.UNPROCESSABLE_ENTITY,
+        atwaterWarning: atwater
+      })
+    }
+
     const food = new Food({
       name: payload.name.trim(),
       description: payload.description.trim(),
@@ -366,6 +400,25 @@ class FoodService {
     })
 
     const result = await databaseService.foods.insertOne(food)
+    if (actorId && ObjectId.isValid(actorId)) {
+      await databaseService.auditLogs.insertOne({
+        actorId: new ObjectId(actorId),
+        actorRole: UserRole.ADMIN,
+        action: 'FoodCreated',
+        entityType: 'Food',
+        entityId: result.insertedId,
+        after: {
+          name: food.name,
+          price: food.price,
+          cost_price: food.cost_price ?? null,
+          calories: food.calories,
+          stock: food.stock,
+          version: food.version
+        },
+        reason: payload.confirmCalorieMismatch ? 'Admin tạo món ăn (đã xác nhận lệch Atwater)' : 'Admin tạo món ăn',
+        createdAt: new Date()
+      })
+    }
 
     return {
       ...food,
@@ -373,12 +426,177 @@ class FoodService {
     }
   }
 
-  async updateFood(food_id: string, payload: UpdateFoodReqBody) {
+  async replaceFood(food_id: string, payload: ReplaceFoodReqBody, actorId?: string) {
     if (!ObjectId.isValid(food_id)) {
       throw new ErrorWithStatus({
         message: 'ID món ăn không hợp lệ',
         status: HTTP_STATUS.BAD_REQUEST
       })
+    }
+
+    const foodObjectId = new ObjectId(food_id)
+    const existing = await databaseService.foods.findOne({ _id: foodObjectId })
+    if (!existing) {
+      throw new ErrorWithStatus({
+        message: 'Không tìm thấy món ăn',
+        status: HTTP_STATUS.NOT_FOUND
+      })
+    }
+
+    if ((existing.version ?? 0) !== payload.version) {
+      throw new ErrorWithStatus({
+        message: 'Dữ liệu món ăn đã được cập nhật bởi quản trị viên khác. Vui lòng tải lại trước khi lưu.',
+        status: HTTP_STATUS.CONFLICT
+      })
+    }
+
+    if (payload.cost_price != null) costSnapshot(payload.price, payload.cost_price)
+    const atwater = checkAtwaterCalories(payload.calories, payload.nutrition)
+    if (atwater.mismatch && !payload.confirmCalorieMismatch) {
+      throw new ConfirmationRequiredError({
+        message: atwater.message || 'Cảnh báo lệch calo Atwater (>10%)',
+        status: HTTP_STATUS.UNPROCESSABLE_ENTITY,
+        atwaterWarning: atwater
+      })
+    }
+
+    const trimmedName = payload.name.trim()
+    const update: Partial<Food> = {
+      name: trimmedName,
+      normalizedName: normalizeSearchText(trimmedName),
+      description: payload.description.trim(),
+      images: payload.images,
+      price: payload.price,
+      cost_price: payload.cost_price ?? null,
+      calories: payload.calories,
+      nutrition: {
+        protein: payload.nutrition.protein,
+        carb: payload.nutrition.carb,
+        fat: payload.nutrition.fat
+      },
+      ingredients: payload.ingredients.map((ingredient) => ({
+        name: ingredient.name.trim(),
+        allergyTags: ingredient.allergyTags.map((tag) => tag.trim())
+      })),
+      tags: payload.tags.map((tag) => tag.trim()),
+      goalTags: payload.goalTags || [],
+      stock: payload.stock,
+      isActive: payload.isActive ?? existing.isActive
+    }
+
+    const updatedFood = await databaseService.foods.findOneAndUpdate(
+      {
+        _id: foodObjectId,
+        version: payload.version,
+        $expr: { $lte: [{ $ifNull: ['$reservedStock', 0] }, payload.stock] }
+      },
+      {
+        $set: update,
+        $inc: { version: 1 },
+        $currentDate: { updatedAt: true }
+      },
+      { returnDocument: 'after' }
+    )
+
+    if (!updatedFood) {
+      const current = await databaseService.foods.findOne({ _id: foodObjectId })
+      if (!current) {
+        throw new ErrorWithStatus({
+          message: 'Không tìm thấy món ăn',
+          status: HTTP_STATUS.NOT_FOUND
+        })
+      }
+      if ((current.version ?? 0) !== payload.version) {
+        throw new ErrorWithStatus({
+          message: 'Dữ liệu món ăn đã được cập nhật bởi quản trị viên khác. Vui lòng tải lại trước khi lưu.',
+          status: HTTP_STATUS.CONFLICT
+        })
+      }
+      throw new ErrorWithStatus({
+        message: 'Tồn kho mới thấp hơn số phần đang được giữ cho đơn hàng',
+        status: HTTP_STATUS.CONFLICT
+      })
+    }
+
+    if (actorId && ObjectId.isValid(actorId)) {
+      await databaseService.auditLogs.insertOne({
+        actorId: new ObjectId(actorId),
+        actorRole: UserRole.ADMIN,
+        action: 'FoodUpdated',
+        entityType: 'Food',
+        entityId: updatedFood._id!,
+        before: {
+          name: existing.name,
+          price: existing.price,
+          cost_price: existing.cost_price ?? null,
+          calories: existing.calories,
+          stock: existing.stock,
+          isActive: existing.isActive,
+          version: existing.version
+        },
+        after: {
+          name: updatedFood.name,
+          price: updatedFood.price,
+          cost_price: updatedFood.cost_price ?? null,
+          calories: updatedFood.calories,
+          stock: updatedFood.stock,
+          isActive: updatedFood.isActive,
+          version: updatedFood.version
+        },
+        reason: payload.confirmCalorieMismatch
+          ? 'Admin cập nhật món ăn (đã xác nhận lệch Atwater)'
+          : 'Admin cập nhật món ăn',
+        createdAt: new Date()
+      })
+    }
+
+    return updatedFood
+  }
+
+  async updateFood(food_id: string, payload: UpdateFoodReqBody, actorId?: string, headerVersion?: number) {
+    if (!ObjectId.isValid(food_id)) {
+      throw new ErrorWithStatus({
+        message: 'ID món ăn không hợp lệ',
+        status: HTTP_STATUS.BAD_REQUEST
+      })
+    }
+
+    const foodObjectId = new ObjectId(food_id)
+    const existing = await databaseService.foods.findOne({ _id: foodObjectId })
+    if (!existing) {
+      throw new ErrorWithStatus({
+        message: 'Không tìm thấy món ăn',
+        status: HTTP_STATUS.NOT_FOUND
+      })
+    }
+
+    const expectedVersion = payload.expectedVersion ?? headerVersion
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion! < 0)
+      throw new ErrorWithStatus({ status: 428, message: 'Cần expectedVersion hoặc If-Match từ lần đọc món gần nhất' })
+    if (
+      payload.expectedVersion !== undefined &&
+      headerVersion !== undefined &&
+      payload.expectedVersion !== headerVersion
+    )
+      throw new ErrorWithStatus({ status: 400, message: 'expectedVersion và If-Match không khớp' })
+    if ((existing.version ?? 0) !== expectedVersion) {
+      throw new ErrorWithStatus({
+        message: 'Dữ liệu món ăn đã được cập nhật bởi quản trị viên khác. Vui lòng tải lại trước khi lưu.',
+        status: HTTP_STATUS.CONFLICT
+      })
+    }
+
+    if (payload.calories !== undefined || payload.nutrition !== undefined) {
+      const targetCalories = payload.calories ?? existing.calories
+      const targetNutrition = payload.nutrition ?? existing.nutrition
+      const atwater = checkAtwaterCalories(targetCalories, targetNutrition)
+      if (atwater.mismatch && !payload.confirmCalorieMismatch) {
+        throw new ConfirmationRequiredError({
+          message: atwater.message || 'Cảnh báo lệch calo Atwater (>10%)',
+          status: HTTP_STATUS.UNPROCESSABLE_ENTITY,
+          atwaterWarning: atwater
+        })
+      }
     }
 
     const update: Partial<Food> = {}
@@ -404,34 +622,73 @@ class FoodService {
     }
     const updatedFood = await databaseService.foods.findOneAndUpdate(
       {
-        _id: new ObjectId(food_id),
+        _id: foodObjectId,
+        ...(existing.version === undefined ? { version: { $exists: false } } : { version: expectedVersion }),
         // Admin không được hạ tồn kho xuống dưới số phần đang giữ cho checkout.
         ...(update.stock !== undefined ? { $expr: { $lte: [{ $ifNull: ['$reservedStock', 0] }, update.stock] } } : {})
       },
       {
         $set: update,
+        $inc: { version: 1 },
         $currentDate: { updatedAt: true }
       },
       { returnDocument: 'after' } // Trả về data mới sau khi update
     )
 
     if (!updatedFood) {
-      if (update.stock !== undefined && (await databaseService.foods.findOne({ _id: new ObjectId(food_id) }))) {
+      const current = await databaseService.foods.findOne({ _id: foodObjectId })
+      if (!current) {
         throw new ErrorWithStatus({
-          message: 'Tồn kho mới thấp hơn số phần đang được giữ cho đơn hàng',
+          message: 'Không tìm thấy món ăn',
+          status: HTTP_STATUS.NOT_FOUND
+        })
+      }
+      if (expectedVersion !== undefined && (current.version ?? 0) !== expectedVersion) {
+        throw new ErrorWithStatus({
+          message: 'Dữ liệu món ăn đã được cập nhật bởi quản trị viên khác. Vui lòng tải lại trước khi lưu.',
           status: HTTP_STATUS.CONFLICT
         })
       }
       throw new ErrorWithStatus({
-        message: 'Không tìm thấy món ăn',
-        status: HTTP_STATUS.NOT_FOUND
+        message: 'Tồn kho mới thấp hơn số phần đang được giữ cho đơn hàng',
+        status: HTTP_STATUS.CONFLICT
+      })
+    }
+
+    if (actorId && ObjectId.isValid(actorId)) {
+      await databaseService.auditLogs.insertOne({
+        actorId: new ObjectId(actorId),
+        actorRole: UserRole.ADMIN,
+        action: 'FoodUpdated',
+        entityType: 'Food',
+        entityId: updatedFood._id!,
+        before: {
+          name: existing.name,
+          price: existing.price,
+          cost_price: existing.cost_price ?? null,
+          stock: existing.stock,
+          isActive: existing.isActive,
+          version: existing.version
+        },
+        after: {
+          name: updatedFood.name,
+          price: updatedFood.price,
+          cost_price: updatedFood.cost_price ?? null,
+          stock: updatedFood.stock,
+          isActive: updatedFood.isActive,
+          version: updatedFood.version
+        },
+        reason: payload.confirmCalorieMismatch
+          ? 'Admin cập nhật món ăn (đã xác nhận lệch Atwater)'
+          : 'Admin cập nhật món ăn',
+        createdAt: new Date()
       })
     }
 
     return updatedFood
   }
 
-  async deleteFood(food_id: string) {
+  async deleteFood(food_id: string, actorId?: string) {
     if (!ObjectId.isValid(food_id)) {
       throw new ErrorWithStatus({
         message: 'ID món ăn không hợp lệ',
@@ -439,10 +696,16 @@ class FoodService {
       })
     }
 
+    const foodObjectId = new ObjectId(food_id)
+    const referencedOrdersCount = await databaseService.orders.countDocuments({
+      'deliveries.items.foodId': foodObjectId
+    })
+
     const deletedFood = await databaseService.foods.findOneAndUpdate(
-      { _id: new ObjectId(food_id) },
+      { _id: foodObjectId },
       {
         $set: { isActive: false },
+        $inc: { version: 1 },
         $currentDate: { updatedAt: true }
       },
       { returnDocument: 'after' }
@@ -455,8 +718,29 @@ class FoodService {
       })
     }
 
+    if (actorId && ObjectId.isValid(actorId)) {
+      await databaseService.auditLogs.insertOne({
+        actorId: new ObjectId(actorId),
+        actorRole: UserRole.ADMIN,
+        action: 'FoodHidden',
+        entityType: 'Food',
+        entityId: deletedFood._id!,
+        after: { isActive: false, referencedOrdersCount },
+        reason:
+          referencedOrdersCount > 0
+            ? `Admin ẩn món ăn (đang nằm trong ${referencedOrdersCount} đơn hàng)`
+            : 'Admin ẩn món ăn',
+        createdAt: new Date()
+      })
+    }
+
     return {
-      message: 'Xóa (ẩn) món ăn thành công'
+      message:
+        referencedOrdersCount > 0
+          ? `Đã chuyển món ăn sang trạng thái ẩn (giữ nguyên dữ liệu cho ${referencedOrdersCount} đơn hàng liên quan)`
+          : 'Xóa (ẩn) món ăn thành công',
+      referencedOrdersCount,
+      softHidden: true
     }
   }
 }

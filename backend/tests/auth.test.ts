@@ -202,6 +202,72 @@ async function startApi(t: TestContext) {
   }
 }
 
+test('session activity extends idle expiry while background access and refresh never extend it', async (t) => {
+  const { account, sessions } = setup(t)
+  const start = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  for (const remember_me of [false, true]) {
+    t.mock.timers.setTime(start)
+    let tokens = await users.login({ identifier: account.email, password, remember_me })
+    const session = sessions[sessions.length - 1]
+    const timeout = remember_me ? 7 * 86400000 : 15 * 60000
+    const deadline = Math.floor(start / 1000) * 1000 + timeout
+    assert.equal(Number(session.exp), deadline)
+    t.mock.timers.setTime(start + 10 * 60000)
+    await users.validateSession(decode(tokens.access_token))
+    tokens = { ...tokens, ...(await users.refreshToken({ refresh_token: tokens.refresh_token })) }
+    assert.equal(Number(session.exp), deadline)
+    assert.equal(Number(session.last_used_at), start)
+    const previous = tokens.refresh_token
+    tokens = { ...tokens, ...(await users.recordSessionActivity(previous)) }
+    assert.equal(Number(session.exp), deadline + 10 * 60000)
+    assert.equal(Number(session.last_used_at), start + 10 * 60000)
+    await assert.rejects(users.recordSessionActivity(previous))
+    t.mock.timers.setTime(Number(session.exp))
+    assert.ok(await access(tokens.access_token))
+    await assert.rejects(users.recordSessionActivity(tokens.refresh_token))
+    await assert.rejects(users.refreshToken({ refresh_token: tokens.refresh_token }))
+  }
+})
+
+test('activity cannot revive revoked or legacy-policy sessions and concurrent activity wins once', async (t) => {
+  const { login, sessions } = setup(t)
+  const tokens = await login()
+  const results = await Promise.allSettled([
+    users.recordSessionActivity(tokens.refresh_token),
+    users.recordSessionActivity(tokens.refresh_token)
+  ])
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1)
+  const next = (
+    results.find((result) => result.status === 'fulfilled') as PromiseFulfilledResult<
+      Awaited<ReturnType<typeof users.recordSessionActivity>>
+    >
+  ).value
+  await users.logout(next.refresh_token)
+  await assert.rejects(users.recordSessionActivity(next.refresh_token))
+  const legacy = await login()
+  delete sessions[sessions.length - 1].policyVersion
+  await assert.rejects(users.recordSessionActivity(legacy.refresh_token))
+  assert.ok(await access(legacy.access_token))
+})
+
+test('login locks for 15 minutes and doubles recurrence within one hour up to two hours', async (t) => {
+  const { account } = setup(t)
+  const start = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  for (const minutes of [15, 30, 60, 120, 120]) {
+    // Model a new failed-login batch after a manual unlock, still within the recurrence window.
+    account.account_status = AccountStatus.ACTIVE
+    delete account.locked_until
+    for (let i = 0; i < 5; i++) await assert.rejects(users.login({ identifier: account.email, password: 'Wrong123!' }))
+    assert.equal(Number(account.locked_until), start + minutes * 60000)
+    assert.equal(account.loginLockMinutes, minutes)
+  }
+  t.mock.timers.setTime(start + 3 * 3600000)
+  for (let i = 0; i < 5; i++) await assert.rejects(users.login({ identifier: account.email, password: 'Wrong123!' }))
+  assert.equal(account.loginLockMinutes, 15)
+})
+
 test('Bcrypt salts independently, verifies passwords and rejects input above 72 bytes', async () => {
   const first = await hashPassword(password)
   const second = await hashPassword(password)

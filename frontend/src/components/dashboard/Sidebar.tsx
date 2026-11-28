@@ -1,7 +1,8 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { 
+import {
   LayoutDashboard, Utensils, ClipboardList,
-  LogOut, ShoppingBag, BarChart3, Users as UserIcon, Settings, Receipt, Truck
+  LogOut, ShoppingBag, BarChart3, Users as UserIcon, Settings, Receipt, Truck,
+  TrendingUp, X, Menu
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
@@ -19,6 +20,7 @@ export default function Sidebar({ role }: SidebarProps) {
   const navigate = useNavigate();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState('');
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleLogout = async () => {
     if (isLoggingOut) return;
@@ -71,6 +73,7 @@ export default function Sidebar({ role }: SidebarProps) {
     { icon: Utensils, label: 'Quản lý thực đơn', path: '/dashboard/admin/menu' },
     { icon: ShoppingBag, label: 'Giám sát đơn hàng', path: '/dashboard/admin/orders' },
     { icon: BarChart3, label: 'Thống kê vận hành', path: '/dashboard/admin/analytics' },
+    { icon: TrendingUp, label: 'Báo cáo tài chính', path: '/dashboard/admin/finance/revenue' },
     { icon: Receipt, label: 'Sổ giao dịch', path: '/dashboard/admin/finance/transactions' },
     { icon: ClipboardList, label: 'Nhật ký thực phẩm', path: '/dashboard/admin/food-diary' },
     { icon: Settings, label: 'Giờ chốt bếp', path: '/dashboard/admin/settings' },
@@ -90,24 +93,33 @@ export default function Sidebar({ role }: SidebarProps) {
     activeLinks = managerLinks;
   }
 
-  return (
-    <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-[color:var(--role-border)] bg-[var(--role-surface)]/95 backdrop-blur-md">
-      <div className="p-6">
+  const sidebarContent = (
+    <>
+      <div className="p-6 flex items-center justify-between">
         <Link to="/" className="flex items-center gap-2">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--role-accent)] shadow-lg shadow-[color:color-mix(in_srgb,var(--role-accent)_28%,transparent)]">
             <Utensils className="text-white" size={20} />
           </div>
           <span className="text-xl font-black text-gray-900 italic">FitBite</span>
         </Link>
+        <button
+          type="button"
+          onClick={() => setMobileOpen(false)}
+          className="md:hidden p-2 rounded-xl text-gray-500 hover:bg-gray-100 min-h-[44px] min-w-[44px] flex items-center justify-center"
+          aria-label="Đóng menu"
+        >
+          <X size={20} />
+        </button>
       </div>
 
-      <nav className="flex-1 px-4 space-y-1 overflow-y-auto">
+      <nav className="flex-1 px-4 space-y-1 overflow-y-auto" aria-label="Điều hướng chính">
         {activeLinks.map((link) => (
           <Link
             key={link.path}
             to={link.path}
+              onClick={() => setMobileOpen(false)}
             className={cn(
-              "flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all",
+              "flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all min-h-[44px]",
               location.pathname === link.path
                 ? "bg-[var(--role-accent-soft)] text-[color:var(--role-accent)]"
                 : "text-gray-500 hover:bg-gray-50 hover:text-gray-900"
@@ -121,7 +133,7 @@ export default function Sidebar({ role }: SidebarProps) {
 
       <div className="p-4 border-t border-gray-50">
         {logoutError && <p role="alert" className="text-xs text-red-600 mb-2">{logoutError}</p>}
-        <button 
+        <button
           onClick={handleLogout}
           disabled={isLoggingOut}
           className="w-full flex items-center gap-3 px-4 py-3 text-sm font-bold text-red-500 hover:bg-red-50 rounded-xl transition-all min-h-[44px]"
@@ -130,6 +142,35 @@ export default function Sidebar({ role }: SidebarProps) {
           {isLoggingOut ? 'Đang đăng xuất...' : 'Đăng xuất'}
         </button>
       </div>
-    </aside>
+    </>
+  );
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setMobileOpen(true)}
+        className="fixed left-4 top-4 z-40 flex h-11 w-11 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-700 shadow-md md:hidden"
+        aria-label="Mở menu"
+      >
+        <Menu size={20} />
+      </button>
+      <aside className="hidden md:flex sticky top-0 h-screen w-64 shrink-0 flex-col border-r border-[color:var(--role-border)] bg-[var(--role-surface)]/95 backdrop-blur-md">
+        {sidebarContent}
+      </aside>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex">
+          <button
+            type="button"
+            className="fixed inset-0 bg-black/40"
+            aria-label="Đóng menu"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside className="relative z-10 flex h-full w-64 max-w-[80vw] flex-col border-r border-[color:var(--role-border)] bg-white shadow-2xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+    </>
   );
 }

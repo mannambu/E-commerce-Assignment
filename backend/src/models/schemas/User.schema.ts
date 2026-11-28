@@ -26,6 +26,23 @@ export interface MacroDistribution {
   fat: number
 }
 
+export interface ExactHealthMetrics {
+  bmr: number
+  tdee: number
+  targetCalories: number
+}
+
+export interface PendingGoalChange {
+  goal: HealthGoal
+  effectiveFromDate: string
+  effectiveEndDate: string
+  requestedAt: Date
+  targetCalories: number
+  exactTargetCalories?: number
+  targetAdjustedToBmr?: boolean
+  macroDistribution: MacroDistribution
+}
+
 export interface HealthProfile {
   gender: Gender
   age: number
@@ -40,7 +57,10 @@ export interface HealthProfile {
   tdee?: number
   targetCalories?: number
   targetAdjustedToBmr?: boolean
+  safetyWarning?: string | null
+  exactMetrics?: ExactHealthMetrics
   macroDistribution?: MacroDistribution
+  pendingGoalChange?: PendingGoalChange
   version?: number
   calculatedAt?: Date
 }
@@ -67,6 +87,8 @@ export interface UserType {
   adminGuardVersion?: number
   assignmentVersion?: number
   loginAttempts?: number
+  lastLoginLockAt?: Date
+  loginLockMinutes?: number
   locked_until?: Date
   created_at?: Date
   updated_at?: Date
@@ -95,6 +117,8 @@ export default class User implements UserType {
   adminGuardVersion?: number
   assignmentVersion: number
   loginAttempts: number
+  lastLoginLockAt?: Date
+  loginLockMinutes?: number
   locked_until?: Date
   created_at?: Date
   updated_at?: Date
@@ -122,6 +146,8 @@ export default class User implements UserType {
     this.adminGuardVersion = user.adminGuardVersion ?? 0
     this.assignmentVersion = user.assignmentVersion ?? 0
     this.loginAttempts = user.loginAttempts ?? 0
+    this.lastLoginLockAt = user.lastLoginLockAt
+    this.loginLockMinutes = user.loginLockMinutes
     this.locked_until = user.locked_until
     this.forgot_password_token = user.forgot_password_token ?? ''
     this.forgot_password_expires_at = user.forgot_password_expires_at
