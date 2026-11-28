@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { RefreshCw } from 'lucide-react';
 import AdminPage, { AdminModal, Notice, actionClass, fieldClass, panelClass, secondaryClass, useAdminResource } from '@/components/dashboard/AdminPage';
 import { type AdminOrder, type Delivery, type OrderStatus, orderStatuses, statusLabels, paymentLabels, nextDeliveryStatus, dateTime, localDate, money, apiError } from '@/lib/admin';
 import api from '@/services/api';
@@ -237,9 +238,9 @@ export default function AdminOrders() {
   const [status, setStatus] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const rows = (resource.data || []).filter(order => [order.orderCode, order._id, order.userId, order.payment?.method].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
-  return <AdminPage title="Giám sát đơn hàng" {...resource} onReload={resource.reload}>
+  return <AdminPage title="Giám sát đơn hàng" {...resource}>
 
-    <div className="flex flex-wrap gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <input
         aria-label="Tìm đơn hàng"
         placeholder="Mã đơn, mã khách hàng, phương thức thanh toán..."
@@ -256,6 +257,15 @@ export default function AdminOrders() {
           {statusLabels[value]}
         </option>)}
       </select>
+      <button
+        type="button"
+        className={secondaryClass}
+        disabled={resource.loading}
+        onClick={resource.reload}
+      >
+        <RefreshCw size={15} className={resource.loading ? 'animate-spin' : ''} />
+        Tải lại
+      </button>
     </div>
 
     {!resource.loading && !resource.error && <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
