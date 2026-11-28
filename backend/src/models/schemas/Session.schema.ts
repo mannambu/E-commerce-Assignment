@@ -11,6 +11,7 @@ export interface SessionInput {
   tokenVersion?: number
   revoked_at?: Date | null
   last_used_at?: Date
+  rememberMe?: boolean
 }
 // Tên collection phản ánh phiên đăng nhập; tên field giữ tương thích luồng token hiện tại.
 export default class Session {
@@ -24,6 +25,8 @@ export default class Session {
   tokenVersion: number
   revoked_at?: Date | null
   last_used_at?: Date
+  rememberMe: boolean
+  policyVersion: number
   constructor({
     _id,
     token,
@@ -34,7 +37,8 @@ export default class Session {
     sessionId,
     tokenVersion,
     revoked_at,
-    last_used_at
+    last_used_at,
+    rememberMe = false
   }: SessionInput) {
     this._id = _id
     this.token = token
@@ -46,5 +50,7 @@ export default class Session {
     this.tokenVersion = tokenVersion ?? 0
     this.revoked_at = revoked_at
     this.last_used_at = last_used_at
+    this.rememberMe = rememberMe
+    this.policyVersion = 2
   }
 }

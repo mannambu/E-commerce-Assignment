@@ -1,5 +1,6 @@
 import workspaceRouter from './routes/workspace.routes'
 import financeRouter from './routes/finance.routes'
+import mealPlansRouter from './routes/meal-plans.routes'
 import { config } from 'dotenv'
 import express from 'express'
 import usersRouter from '~/routes/users.routes'
@@ -47,6 +48,7 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok' })
 })
 app.use('/users', usersRouter)
+app.use('/meal-plans', mealPlansRouter)
 app.use('/cart', cartRouter)
 app.use('/orders', ordersRouter)
 app.use('/foods', foodsRouter)

@@ -57,6 +57,6 @@ export function validEvidenceUrls(value: unknown): value is string[] {
 // Each COD delivery collects its own charge, never another day's shortage or surplus.
 export function deliveryCodExpected(order: Order, day: DeliveryPeriod): number {
   return order.payment.method === 'COD'
-    ? Math.max(0, day.subtotal + day.shipping.totalFee - (day.cancellation?.creditedAmount || 0))
+    ? Math.max(0, (day.subtotal ?? 0) + (day.shipping?.totalFee ?? 0) - (day.cancellation?.creditedAmount || 0))
     : 0
 }

@@ -1,5 +1,5 @@
 import { type ChangeEvent, useEffect, useMemo, useState } from 'react';
-import { Search, Bell, ChevronDown, User, Settings, LogOut, ShoppingCart, X } from 'lucide-react';
+import { Search, Bell, ChevronDown, User, Settings, LogOut, ShoppingCart, X, Menu } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { useCart } from '@/context/CartContext';
@@ -294,10 +294,20 @@ export default function Header({ title, userName, userRole, avatar, hideSearch =
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-[color:var(--role-border)] bg-[var(--role-surface)]/80 px-8 backdrop-blur-md">
-        <h1 className="text-2xl font-black text-gray-900">{title}</h1>
+      <header className="sticky top-0 z-30 flex h-20 items-center justify-between gap-3 border-b border-[color:var(--role-border)] bg-[var(--role-surface)]/80 px-4 sm:px-8 backdrop-blur-md">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event('fitbite-toggle-sidebar'))}
+            className="md:hidden p-2 rounded-xl text-gray-600 hover:bg-gray-100 min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0"
+            aria-label="Mở menu điều hướng"
+          >
+            <Menu size={22} />
+          </button>
+          <h1 className="text-lg sm:text-2xl font-black text-gray-900 truncate">{title}</h1>
+        </div>
 
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-3 sm:gap-6 shrink-0">
           {!hideSearch && (
             <div className="relative group hidden md:block">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 transition-colors group-focus-within:text-[color:var(--role-accent)]" size={18} />

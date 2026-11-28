@@ -8,18 +8,19 @@ import finance from '~/services/finance.services'
 
 const router = Router()
 router.use(accessTokenValidator, requireRoles(UserRole.MANAGER, UserRole.ADMIN))
-router.use(
-  validate(
-    checkSchema({
-      from: { in: ['query'], isString: { bail: true }, matches: { options: /^\d{4}-\d{2}-\d{2}$/ } },
-      to: { in: ['query'], isString: { bail: true }, matches: { options: /^\d{4}-\d{2}-\d{2}$/ } },
-      page: { in: ['query'], optional: true, isString: { bail: true }, isInt: { options: { min: 1, max: 1000000 } } },
-      limit: { in: ['query'], optional: true, isString: { bail: true }, isInt: { options: { min: 1, max: 100 } } }
-    })
-  )
+
+const financeQueryValidator = validate(
+  checkSchema({
+    from: { in: ['query'], isString: { bail: true }, matches: { options: /^\d{4}-\d{2}-\d{2}$/ } },
+    to: { in: ['query'], isString: { bail: true }, matches: { options: /^\d{4}-\d{2}-\d{2}$/ } },
+    page: { in: ['query'], optional: true, isString: { bail: true }, isInt: { options: { min: 1, max: 1000000 } } },
+    limit: { in: ['query'], optional: true, isString: { bail: true }, isInt: { options: { min: 1, max: 100 } } }
+  })
 )
+
 router.get(
   '/summary',
+  financeQueryValidator,
   wrapRequestHandler(async (req, res) => {
     const { rows, ...result } = await finance.report(
       req.decoded_authorization!.user_id,
@@ -31,6 +32,7 @@ router.get(
 )
 router.get(
   '/deliveries',
+  financeQueryValidator,
   wrapRequestHandler(async (req, res) => {
     const report = await finance.report(
       req.decoded_authorization!.user_id,
@@ -51,4 +53,56 @@ router.get(
     })
   })
 )
+
+router.post(
+  '/export',
+  validate(
+    checkSchema({
+      from: {
+        in: ['body', 'query'],
+        isString: { bail: true },
+        matches: { options: /^\d{4}-\d{2}-\d{2}$/ }
+      },
+      to: {
+        in: ['body', 'query'],
+        isString: { bail: true },
+        matches: { options: /^\d{4}-\d{2}-\d{2}$/ }
+      }
+    })
+  ),
+  wrapRequestHandler(async (req, res) => {
+    const from = String((req.body as { from?: string })?.from || req.query.from)
+    const to = String((req.body as { to?: string })?.to || req.query.to)
+    const result = await finance.startExport(req.decoded_authorization!.user_id, from, to)
+    res.status(202).set('Cache-Control', 'private, no-store').json({
+      message: 'Đang tạo tệp Excel báo cáo tài chính COD',
+      result
+    })
+  })
+)
+
+router.get(
+  '/export/:jobId',
+  wrapRequestHandler(async (req, res) => {
+    const { jobId } = req.params as { jobId: string }
+    const result = finance.getExportStatus(req.decoded_authorization!.user_id, String(jobId))
+    res.set('Cache-Control', 'private, no-store').json({ result })
+  })
+)
+
+router.get(
+  '/export/:jobId/download',
+  wrapRequestHandler(async (req, res) => {
+    const { jobId } = req.params as { jobId: string }
+    const { fileName, buffer } = finance.getExportDownload(
+      req.decoded_authorization!.user_id,
+      String(jobId)
+    )
+    res.set('Cache-Control', 'private, no-store')
+    res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.set('Content-Disposition', `attachment; filename="${fileName}"`)
+    res.send(buffer)
+  })
+)
+
 export default router

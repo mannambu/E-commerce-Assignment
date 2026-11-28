@@ -234,6 +234,14 @@ function AppRoutes() {
             }
           />
           <Route
+            path="/workspace/finance"
+            element={
+              <ProtectedRoute allowedRoles={['Manager', 'Admin']}>
+                <AdminFinanceRevenue />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/workspace"
             element={
               <ProtectedRoute>
@@ -280,7 +288,7 @@ function AppRoutes() {
           <Route
             path="/dashboard/admin/finance/revenue"
             element={
-              <ProtectedRoute allowedRoles={['Admin']}>
+              <ProtectedRoute allowedRoles={['Admin', 'Manager']}>
                 <AdminFinanceRevenue />
               </ProtectedRoute>
             }

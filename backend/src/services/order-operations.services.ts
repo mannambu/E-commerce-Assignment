@@ -7,7 +7,7 @@ import {
 } from '~/models/requests/CartOrder.request'
 import { AccountStatus, UserRole } from '~/models/schemas/User.schema'
 import { toLocalDate } from '~/models/schemas/common'
-import { aggregateOrderStatus } from '~/utils/order-status'
+import { aggregateOrderStatus, summarizeDeliveries } from '~/utils/order-status'
 import database from './database.services'
 import { pendingNotificationEmail } from '~/utils/notification-email'
 
@@ -175,6 +175,7 @@ class OrderOperationsService {
         {
           $set: {
             deliveries: order.deliveries,
+            deliverySummary: summarizeDeliveries(order.deliveries),
             status: order.status,
             statusHistory: order.statusHistory,
             updatedAt: now

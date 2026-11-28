@@ -3,10 +3,17 @@ import {
   createFoodController,
   deleteFoodController,
   getFoodDetailController,
+  getFoodReferencesController,
   getFoodsController,
+  replaceFoodController,
   updateFoodController
 } from '~/controllers/foods.controllers'
-import { createFoodValidator, getFoodDetailValidator, updateFoodValidator } from '~/middlewares/foods.middlewares'
+import {
+  createFoodValidator,
+  getFoodDetailValidator,
+  replaceFoodValidator,
+  updateFoodValidator
+} from '~/middlewares/foods.middlewares'
 import { accessTokenValidator, isAdminValidator, optionalAccessTokenValidator } from '~/middlewares/users.middlewares'
 import { wrapRequestHandler } from '~/utils/handlers'
 
@@ -18,6 +25,14 @@ const foodsRouter = Router()
  * Method: GET
  */
 foodsRouter.get('/', optionalAccessTokenValidator, wrapRequestHandler(getFoodsController))
+
+foodsRouter.get(
+  '/:food_id/references',
+  accessTokenValidator,
+  isAdminValidator,
+  getFoodDetailValidator,
+  wrapRequestHandler(getFoodReferencesController)
+)
 
 /**
  * Description. Get detail of one food by id
@@ -44,6 +59,21 @@ foodsRouter.post(
   isAdminValidator, // Đặt trạm kiểm soát Admin ở đây
   createFoodValidator,
   wrapRequestHandler(createFoodController)
+)
+
+/**
+ * Description. Replace/Update a food item with Optimistic Locking (Admin only)
+ * Path: /:food_id
+ * Method: PUT
+ * Header: { Authorization: Bearer <access_token> }
+ */
+foodsRouter.put(
+  '/:food_id',
+  accessTokenValidator,
+  isAdminValidator,
+  getFoodDetailValidator,
+  replaceFoodValidator,
+  wrapRequestHandler(replaceFoodController)
 )
 
 /**

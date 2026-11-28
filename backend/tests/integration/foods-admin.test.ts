@@ -52,11 +52,21 @@ test('FR-ADM-001 food writes through real HTTP and an isolated MongoDB', { timeo
     method: string,
     path = '',
     payload?: unknown,
-    token: string | null = tokens[0].access_token
+    token: string | null = tokens[0].access_token,
+    version?: number | null
   ) => {
+    const current =
+      method === 'PATCH' && ObjectId.isValid(path.slice(1))
+        ? await database.foods.findOne({ _id: new ObjectId(path.slice(1)) })
+        : null
+    const expected = version === null ? undefined : (version ?? current?.version)
     const response = await fetch(base + path, {
       method,
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(expected !== undefined ? { 'If-Match': String(expected) } : {})
+      },
       ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
     })
     return { status: response.status, body: await response.json() }
@@ -269,10 +279,20 @@ test('FR-ADM-001 food writes through real HTTP and an isolated MongoDB', { timeo
     assert.deepEqual(response.body.result.goalTags, [])
     assert.equal(response.body.result.rating, 0)
     assert.equal(response.body.result.reviewCount, 0)
-    assert.equal(response.body.result.version, 0)
+    assert.equal(response.body.result.version, before.version + 2)
     assert.equal(response.body.result.isActive, false)
     assert.equal((await request('GET', `/${itemId}`, undefined, null)).status, 404)
     assert.equal((await request('PATCH', `/${itemId}`, { isActive: true })).status, 200)
+  })
+
+  await t.test('PATCH requires a version and concurrent edits cannot overwrite each other', async () => {
+    const before = (await readStored())!
+    assert.equal((await request('PATCH', `/${itemId}`, { price: 61000 }, tokens[0].access_token, null)).status, 428)
+    const results = await Promise.all(
+      [62000, 63000].map((price) => request('PATCH', `/${itemId}`, { price }, tokens[0].access_token, before.version))
+    )
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409])
+    assert.equal((await readStored())!.version, before.version + 1)
   })
 
   await t.test('stock cannot drop below holds, and hiding retains food data and reservations', async () => {
@@ -287,6 +307,11 @@ test('FR-ADM-001 food writes through real HTTP and an isolated MongoDB', { timeo
     assert.equal((await request('DELETE', `/${itemId}`)).status, 200)
     const hidden = (await readStored())!
     assert.equal(hidden.isActive, false)
+    assert.equal(hidden.version, storedBeforeHide.version + 1)
+    assert.equal(
+      (await request('PATCH', `/${itemId}`, { isActive: true }, tokens[0].access_token, storedBeforeHide.version)).status,
+      409
+    )
     assert.equal(hidden.reservedStock, 3)
     assert.deepEqual(hidden.nutrition, storedBeforeHide.nutrition)
     assert.equal(hidden.stock, storedBeforeHide.stock)

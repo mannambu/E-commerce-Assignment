@@ -83,12 +83,14 @@ export default function HealthSurvey() {
   const [age, setAge] = useState<number>(25);
   const [heightCm, setHeightCm] = useState<number>(170);
   const [weightKg, setWeightKg] = useState<number>(65);
+  const [targetWeightKg, setTargetWeightKg] = useState<string>('');
   const [activityLevel, setActivityLevel] = useState<'Sedentary' | 'Light' | 'Moderate' | 'Active' | 'Very Active'>('Moderate');
   const [goal, setGoal] = useState<'LoseFat' | 'MaintainWeight' | 'GainMuscle'>('MaintainWeight');
   const [parentalConsent, setParentalConsent] = useState(false);
   const [allergies, setAllergies] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
   const [customAllergyInput, setCustomAllergyInput] = useState('');
+  const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
 
   // Result Metrics (WF-07)
   const [metrics, setMetrics] = useState<UserHealthProfile | null>(null);
@@ -108,6 +110,7 @@ export default function HealthSurvey() {
           setAge(data.age || 25);
           setHeightCm(data.heightCm || 170);
           setWeightKg(data.weightKg || 65);
+          setTargetWeightKg(data.targetWeightKg ? String(data.targetWeightKg) : '');
           setActivityLevel(data.activityLevel || 'Moderate');
           setGoal(data.goal || 'MaintainWeight');
           setAllergies(data.allergies || []);
@@ -133,6 +136,13 @@ export default function HealthSurvey() {
     if (weightKg < 25 || weightKg > 300) {
       setErrorMessage('Cân nặng phải từ 25 kg đến 300 kg (FR-HLT-002)');
       return false;
+    }
+    if (targetWeightKg.trim() !== '') {
+      const tw = Number(targetWeightKg);
+      if (!Number.isFinite(tw) || tw < 25 || tw > 300) {
+        setErrorMessage('Cân nặng mục tiêu phải từ 25 kg đến 300 kg');
+        return false;
+      }
     }
     if (age < 10 || age > 100) {
       setErrorMessage('Độ tuổi khảo sát hợp lệ từ 10 đến 100 tuổi (FR-HLT-002)');
@@ -203,11 +213,12 @@ export default function HealthSurvey() {
     setErrorMessage(null);
 
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         gender,
         age: Number(age),
         heightCm: Number(heightCm),
         weightKg: Number(weightKg),
+        ...(targetWeightKg.trim() !== '' ? { targetWeightKg: Number(targetWeightKg) } : {}),
         activityLevel,
         goal,
         allergies,
@@ -216,15 +227,10 @@ export default function HealthSurvey() {
       };
 
       const res = await api.post('/users/health-profile', payload);
-      const updatedMetrics = res.data?.result?.metrics || res.data?.result?.profile || res.data?.result;
-
-      if (updatedMetrics) {
-        setMetrics(updatedMetrics);
-      } else {
-        // Tải lại metrics
-        const freshRes = await api.get('/users/health-metrics');
-        setMetrics(freshRes.data?.result || freshRes.data);
-      }
+      const resultData = res.data?.result;
+      setScheduleNotice(resultData?.scheduleNotice || null);
+      const freshRes = await api.get('/users/health-metrics');
+      setMetrics(freshRes.data?.result || resultData?.profile || resultData?.metrics);
 
       await refreshUser();
       window.dispatchEvent(new Event('fitbite-profile-updated'));
@@ -275,6 +281,22 @@ export default function HealthSurvey() {
                 Dựa trên công thức Mifflin-St Jeor và mức vận động thực tế của bạn
               </p>
             </div>
+
+            {/* Cảnh báo đổi mục tiêu giữa tuần (FR-HLT-013) */}
+            {(scheduleNotice || metrics.pendingGoalChange) && (
+              <div className="p-4 sm:p-5 bg-blue-50 border-2 border-blue-200 rounded-2xl flex items-start gap-3.5 text-blue-900 shadow-sm">
+                <Calendar className="w-6 h-6 text-blue-600 flex-shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-black text-base">
+                    Mục tiêu mới được lên lịch áp dụng cho chu kỳ tuần tới
+                  </p>
+                  <p className="text-sm leading-relaxed text-blue-800">
+                    {scheduleNotice ||
+                      `Mục tiêu ${metrics.pendingGoalChange?.goal === 'LoseFat' ? 'Giảm mỡ' : metrics.pendingGoalChange?.goal === 'GainMuscle' ? 'Tăng cơ' : 'Duy trì'} (${metrics.pendingGoalChange?.targetCalories?.toLocaleString('vi-VN')} kcal) sẽ áp dụng từ ${metrics.pendingGoalChange?.effectiveFromDate} đến ${metrics.pendingGoalChange?.effectiveEndDate}. Thực đơn và đơn hàng tuần hiện tại vẫn giữ nguyên.`}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Cảnh báo an toàn y tế khi Target nâng lên = BMR (FR-HLT-008) */}
             {metrics.targetAdjustedToBmr && (
@@ -571,7 +593,7 @@ export default function HealthSurvey() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                     <Input
                       label="Chiều cao (100–250 cm)"
                       type="number"
@@ -586,12 +608,24 @@ export default function HealthSurvey() {
                     <Input
                       label="Cân nặng (25–300 kg)"
                       type="number"
+                      step="0.1"
                       value={weightKg}
                       onChange={(e) => setWeightKg(Number(e.target.value))}
                       placeholder="65"
                       min={25}
                       max={300}
                       required
+                    />
+
+                    <Input
+                      label="Cân nặng mục tiêu (tuỳ chọn)"
+                      type="number"
+                      step="0.1"
+                      value={targetWeightKg}
+                      onChange={(e) => setTargetWeightKg(e.target.value)}
+                      placeholder="Ví dụ: 60"
+                      min={25}
+                      max={300}
                     />
 
                     <Input

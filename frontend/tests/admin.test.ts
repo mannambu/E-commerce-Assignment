@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { foodToForm, foodPayload, type FoodItem } from '../src/lib/admin-food.ts';
+import { computeAtwaterStatus, foodToForm, foodPayload, type FoodItem } from '../src/lib/admin-food.ts';
 import { nextDeliveryStatus, orderStatuses, statusLabels, validatePassword, apiError, type AdminOrder, type Delivery } from '../src/lib/admin.ts';
 import { cancellationPreviewError, weeklyStatusBlockReason, type CancellationPreview } from '../src/lib/admin-orders.ts';
 
@@ -113,4 +113,18 @@ test('cancellation preview expires at cutoff and cannot authorize an ineligible 
   assert.ok(cancellationPreviewError(order, delivery, { ...quote, cutoffAt: 'invalid' }, beforeCutoff));
   assert.ok(cancellationPreviewError({ ...order, status: 'Cooking' }, delivery, quote, beforeCutoff));
   assert.ok(cancellationPreviewError(order, { ...delivery, status: 'Cancelled' }, quote, beforeCutoff));
+});
+
+test('Atwater formula flags strict >10% deviation and zero-macro non-zero calories, while cost_price requires integer VND', () => {
+  // Formula = 4*40 + 4*30 + 9*10 = 370. Exact 10% = 407 -> must NOT trigger mismatch.
+  assert.equal(computeAtwaterStatus(407, 40, 30, 10).mismatch, false);
+  // >10% = 408 -> triggers mismatch.
+  assert.equal(computeAtwaterStatus(408, 40, 30, 10).mismatch, true);
+  // 0/0/0 with 100 kcal -> mismatch; 0/0/0 with 0 kcal -> ok.
+  assert.equal(computeAtwaterStatus(100, 0, 0, 0).mismatch, true);
+  assert.equal(computeAtwaterStatus(0, 0, 0, 0).mismatch, false);
+
+  assert.throws(() => foodPayload({ ...foodToForm(food), cost_price: '-10' }), /Giá vốn/);
+  assert.throws(() => foodPayload({ ...foodToForm(food), cost_price: '100.5' }), /Giá vốn/);
+  assert.equal(foodPayload({ ...foodToForm(food), cost_price: '25000' }).cost_price, 25000);
 });

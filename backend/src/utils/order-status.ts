@@ -1,15 +1,27 @@
 import { ErrorWithStatus } from '~/models/Errors'
 import { DeliveryPeriod, OrderStatus } from '~/models/schemas/Order.schema'
 
-// Preserve the existing package rule: show its earliest unfinished delivery stage.
+export function summarizeDeliveries(deliveries: DeliveryPeriod[]) {
+  return {
+    totalDays: deliveries.length,
+    deliveredDays: deliveries.filter((day) => day.status === 'Completed').length,
+    cancelledDays: deliveries.filter((day) => ['Cancelled', 'Rejected'].includes(day.status)).length,
+    failedDays: deliveries.filter((day) => day.status === 'Failed').length,
+    pendingDays: deliveries.filter((day) => !['Completed', 'Cancelled', 'Rejected', 'Failed'].includes(day.status))
+      .length
+  }
+}
+
+// Only terminal days contribute to the final package outcome; Failed still needs resolution.
 export function aggregateOrderStatus(deliveries: DeliveryPeriod[]): OrderStatus {
-  const active = deliveries.filter((day) => day.status !== 'Cancelled')
-  if (!active.length) return 'Cancelled'
-  if (active.every((day) => day.status === 'Rejected')) return 'Rejected'
-  // Failed days are flagged separately; other days keep their own progress.
-  // If only Completed/Failed remain, the unresolved package is Failed, never Completed.
-  const ongoing = active.filter((day) => !['Completed', 'Failed'].includes(day.status))
-  if (active.some((day) => day.status === 'Failed') && !ongoing.length) return 'Failed'
+  const active = deliveries.filter((day) => !['Completed', 'Cancelled', 'Rejected'].includes(day.status))
+  if (!active.length) {
+    if (deliveries.some((day) => day.status === 'Completed')) return 'Completed'
+    if (deliveries.some((day) => day.status === 'Rejected')) return 'Rejected'
+    return 'Cancelled'
+  }
+  const ongoing = active.filter((day) => day.status !== 'Failed')
+  if (!ongoing.length) return 'Failed'
   const sequence: OrderStatus[] = ['Pending', 'Confirmed', 'Cooking', 'Ready', 'Delivering', 'Completed']
   const positions = active.filter((day) => day.status !== 'Failed').map((day) => sequence.indexOf(day.status))
   if (positions.some((position) => position < 0)) {

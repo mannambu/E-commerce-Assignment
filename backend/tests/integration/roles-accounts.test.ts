@@ -70,6 +70,39 @@ test('roles and accounts with real HTTP, JWT and MongoDB transactions', { timeou
   const admin = accounts.get(UserRole.ADMIN)!
   const adminToken = tokens.get(UserRole.ADMIN)!
 
+  await t.test('activity HTTP renews idle expiry once; refresh and background GET do not renew it', async () => {
+    const customer = accounts.get(UserRole.CUSTOMER)!
+    const logged = await users.login({ identifier: customer.email, password, remember_me: true })
+    const session = (await database.sessions.findOne({ user_id: customer._id }))!
+    // Select the newly created remembered session, not the access fixture's older session.
+    const remembered = (await database.sessions.findOne({ user_id: customer._id, rememberMe: true }))!
+    assert.ok(session)
+    const nearExpiry = new Date(Date.now() + 60000)
+    await database.sessions.updateOne({ _id: remembered._id }, { $set: { exp: nearExpiry } })
+    assert.equal((await request('/users/me', logged.access_token)).status, 200)
+    const refreshed = await request('/users/refresh-token', undefined, 'POST', { refresh_token: logged.refresh_token })
+    assert.equal(refreshed.status, 200)
+    assert.equal(Number((await database.sessions.findOne({ _id: remembered._id }))!.exp), Number(nearExpiry))
+    const results = await Promise.all(
+      [1, 2].map(() =>
+        request('/users/session/activity', undefined, 'POST', {
+          refresh_token: refreshed.body.refresh_token
+        })
+      )
+    )
+    assert.equal(results.filter((result) => result.status === 200).length, 1)
+    assert.equal(results.filter((result) => result.status === 401).length, 1)
+    const renewed = results.find((result) => result.status === 200)!.body.result
+    assert.ok(Number((await database.sessions.findOne({ _id: remembered._id }))!.exp) > Date.now() + 6 * 86400000)
+    await database.sessions.updateOne({ _id: remembered._id }, { $set: { exp: new Date(0) } })
+    assert.equal(
+      (await request('/users/session/activity', undefined, 'POST', { refresh_token: renewed.refresh_token })).status,
+      401
+    )
+    assert.equal((await request('/users/me', renewed.access_token)).status, 401)
+    assert.equal((await request('/users/session/activity', undefined, 'POST', {})).status, 422)
+  })
+
   await t.test('all five roles authenticate; only Admin lists accounts or creates internal users', async () => {
     for (const role of ALL_ROLES) {
       assert.equal((await request('/users/me', tokens.get(role))).status, 200, role)
@@ -197,6 +230,21 @@ test('roles and accounts with real HTTP, JWT and MongoDB transactions', { timeou
         assert.equal((await request(path, token, method, {})).status, 403)
     }
     assert.equal((await request('/workspace/orders', tokens.get(UserRole.CUSTOMER))).status, 403)
+    const managerToken = tokens.get(UserRole.MANAGER)
+    const first = await request(
+      '/workspace/orders?limit=1&page=1&search=ROLE&from=2026-10-18&to=2026-10-18&status=Confirmed',
+      managerToken
+    )
+    const second = await request('/workspace/orders?limit=1&page=2&search=ROLE&status=Confirmed', managerToken)
+    assert.equal(first.body.total, 2)
+    assert.equal(first.body.result.length, 1)
+    assert.equal(second.body.total, 2)
+    assert.notEqual(first.body.result[0].deliveryId, second.body.result[0].deliveryId)
+    assert.equal((await request('/workspace/orders?search=ROLE.TEST', managerToken)).body.total, 0)
+    assert.equal((await request('/workspace/orders?from=2026-10-19', managerToken)).body.total, 0)
+    assert.equal((await request('/workspace/orders?status=Delivering', tokens.get(UserRole.KITCHEN))).body.total, 0)
+    for (const query of ['limit=0', 'page=-1', 'status=Unknown', 'from=2026-02-30', 'from=2026-10-19&to=2026-10-18'])
+      assert.equal((await request(`/workspace/orders?${query}`, managerToken)).status, 422)
     for (const role of [UserRole.ADMIN, UserRole.MANAGER])
       assert.equal((await request('/workspace/transactions', tokens.get(role))).status, 200)
   })

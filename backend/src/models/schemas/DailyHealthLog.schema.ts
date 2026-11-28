@@ -19,7 +19,8 @@ export interface ConsumedMeal {
 
 export interface HealthProfileChange {
   changedAt: Date
-  reason: 'InitialSurvey' | 'ProfileUpdate' | 'WeightUpdate'
+  reason: 'InitialSurvey' | 'ProfileUpdate' | 'WeightUpdate' | 'GoalActivated'
+  effectiveFromDate?: string
   profileSnapshot: HealthProfile
 }
 
@@ -30,6 +31,7 @@ export default interface DailyHealthLog {
   date: LocalDate
   weightKg?: number
   weightRecordedAt?: Date
+  weightNote?: string
   targetSnapshot: { calories: number; nutrition?: NutritionSnapshot }
   meals: ConsumedMeal[]
   profileChanges: HealthProfileChange[]

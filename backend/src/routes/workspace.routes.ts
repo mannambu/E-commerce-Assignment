@@ -1,3 +1,5 @@
+import type Order from '~/models/schemas/Order.schema'
+import type { DeliveryPeriod } from '~/models/schemas/Order.schema'
 import { Router } from 'express'
 import { ObjectId } from 'mongodb'
 import { checkSchema } from 'express-validator'
@@ -7,6 +9,7 @@ import database from '~/services/database.services'
 import { wrapRequestHandler } from '~/utils/handlers'
 import { validate } from '~/utils/validation'
 import { deliveryCodExpected } from '~/utils/delivery'
+import { summarizeDeliveries } from '~/utils/order-status'
 import managerOperations from '~/services/manager-operations.services'
 import cancellations from '~/services/cancellation.services'
 
@@ -99,60 +102,123 @@ workspace.get(
 workspace.get(
   '/orders',
   requireRoles(UserRole.ADMIN, UserRole.MANAGER, UserRole.KITCHEN, UserRole.DELIVERY),
+  validate(
+    checkSchema({
+      page: { in: ['query'], optional: true, isString: { bail: true }, isInt: { options: { min: 1, max: 1000000 } } },
+      limit: { in: ['query'], optional: true, isString: { bail: true }, isInt: { options: { min: 1, max: 100 } } },
+      status: {
+        in: ['query'],
+        optional: true,
+        isString: { bail: true },
+        isIn: {
+          options: [
+            ['Pending', 'Confirmed', 'Cooking', 'Ready', 'Delivering', 'Completed', 'Failed', 'Cancelled', 'Rejected']
+          ]
+        }
+      },
+      search: {
+        in: ['query'],
+        optional: true,
+        isString: { bail: true },
+        trim: true,
+        isLength: { options: { max: 100 } }
+      },
+      from: {
+        in: ['query'],
+        optional: true,
+        isString: { bail: true },
+        matches: { options: /^\d{4}-\d{2}-\d{2}$/ },
+        isISO8601: { options: { strict: true } }
+      },
+      to: {
+        in: ['query'],
+        optional: true,
+        isString: { bail: true },
+        matches: { options: /^\d{4}-\d{2}-\d{2}$/ },
+        isISO8601: { options: { strict: true } },
+        custom: { options: (value, { req }) => !req.query?.from || value >= req.query.from }
+      }
+    })
+  ),
   wrapRequestHandler(async (req, res) => {
     const { role, user_id } = req.decoded_authorization!
     const staffId = new ObjectId(user_id)
-    const filter =
+    const page = Number(req.query.page || 1),
+      limit = Number(req.query.limit || 20)
+    const accessFilter =
       role === UserRole.KITCHEN
-        ? { deliveries: { $elemMatch: { kitchenStaffIds: staffId, status: { $in: ['Confirmed', 'Cooking'] } } } }
+        ? { 'workDay.kitchenStaffIds': staffId, 'workDay.status': { $in: ['Confirmed', 'Cooking'] } }
         : role === UserRole.DELIVERY
-          ? {
-              deliveries: {
-                $elemMatch: { assignedShipperId: staffId, status: { $in: ['Ready', 'Delivering', 'Failed'] } }
-              }
-            }
+          ? { 'workDay.assignedShipperId': staffId, 'workDay.status': { $in: ['Ready', 'Delivering', 'Failed'] } }
           : {}
-    const orders = await database.orders.find(filter).sort({ createdAt: -1 }).limit(100).toArray()
-    const result = orders.flatMap((order) =>
-      order.deliveries
-        .filter((day) =>
-          role === UserRole.KITCHEN
-            ? day.kitchenStaffIds?.some((id) => id.equals(staffId)) && ['Confirmed', 'Cooking'].includes(day.status)
-            : role === UserRole.DELIVERY
-              ? day.assignedShipperId?.equals(staffId) && ['Ready', 'Delivering', 'Failed'].includes(day.status)
-              : true
-        )
-        .map((day) => ({
-          orderId: order._id,
-          orderCode: order.orderCode,
-          deliveryId: day._id,
-          date: day.date,
-          status: day.status,
-          packageType: order.packageType,
-          version: order.version,
-          hasFailedDeliveries: order.deliveries.some((delivery) => delivery.status === 'Failed'),
-          ...(role !== UserRole.KITCHEN
-            ? {
-                paymentMethod: order.payment.method,
-                codExpectedAmount: deliveryCodExpected(order, day),
-                deliveryResult: day.deliveryResult,
-                failedAt: day.failedAt
-              }
-            : {}),
-          ...(role === UserRole.MANAGER || role === UserRole.ADMIN
-            ? {
-                kitchenStaffIds: day.kitchenStaffIds || [],
-                assignedShipperId: day.assignedShipperId,
-                codSettlement: day.codSettlement,
-                codReconciliations: day.codReconciliations || [],
-                failureResolutions: day.failureResolutions || []
-              }
-            : {}),
-          items: day.items.map((item) => ({ name: item.foodName, quantity: item.quantity, mealSlot: item.mealSlot })),
-          ...(role !== UserRole.KITCHEN ? { deliveryAddress: order.deliveryAddress } : {})
-        }))
-    )
-    res.set('Cache-Control', 'private, no-store').json({ result })
+    const dateFilter = {
+      ...(req.query.from ? { $gte: String(req.query.from) } : {}),
+      ...(req.query.to ? { $lte: String(req.query.to) } : {})
+    }
+    const search = String(req.query.search || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const [batch] = await database.orders
+      .aggregate<{
+        rows: Array<Order & { workDay: DeliveryPeriod }>
+        counts: Array<{ total: number }>
+      }>([
+        { $set: { workDay: '$deliveries' } },
+        { $unwind: '$workDay' },
+        {
+          $match: {
+            $and: [
+              accessFilter,
+              req.query.status ? { 'workDay.status': String(req.query.status) } : {},
+              Object.keys(dateFilter).length ? { 'workDay.date': dateFilter } : {},
+              search ? { orderCode: { $regex: search, $options: 'i' } } : {}
+            ]
+          }
+        },
+        {
+          $facet: {
+            rows: [
+              { $sort: { createdAt: -1, _id: -1, 'workDay.date': 1, 'workDay._id': 1 } },
+              { $skip: (page - 1) * limit },
+              { $limit: limit }
+            ],
+            counts: [{ $count: 'total' }]
+          }
+        }
+      ])
+      .toArray()
+    const result = (batch?.rows || []).map((order) => {
+      const day = order.workDay
+      return {
+        orderId: order._id,
+        orderCode: order.orderCode,
+        deliveryId: day._id,
+        date: day.date,
+        status: day.status,
+        packageType: order.packageType,
+        deliverySummary: summarizeDeliveries(order.deliveries),
+        version: order.version,
+        hasFailedDeliveries: order.deliveries.some((delivery) => delivery.status === 'Failed'),
+        ...(role !== UserRole.KITCHEN
+          ? {
+              paymentMethod: order.payment.method,
+              codExpectedAmount: deliveryCodExpected(order, day),
+              deliveryResult: day.deliveryResult,
+              failedAt: day.failedAt
+            }
+          : {}),
+        ...(role === UserRole.MANAGER || role === UserRole.ADMIN
+          ? {
+              kitchenStaffIds: day.kitchenStaffIds || [],
+              assignedShipperId: day.assignedShipperId,
+              codSettlement: day.codSettlement,
+              codReconciliations: day.codReconciliations || [],
+              failureResolutions: day.failureResolutions || []
+            }
+          : {}),
+        items: day.items.map((item) => ({ name: item.foodName, quantity: item.quantity, mealSlot: item.mealSlot })),
+        ...(role !== UserRole.KITCHEN ? { deliveryAddress: order.deliveryAddress } : {})
+      }
+    })
+    res.set('Cache-Control', 'private, no-store').json({ result, page, limit, total: batch?.counts[0]?.total || 0 })
   })
 )
 

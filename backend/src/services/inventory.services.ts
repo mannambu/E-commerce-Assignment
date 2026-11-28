@@ -1,3 +1,4 @@
+import { summarizeDeliveries } from '~/utils/order-status'
 import { ClientSession, ObjectId } from 'mongodb'
 import { ErrorWithStatus } from '~/models/Errors'
 import Order from '~/models/schemas/Order.schema'
@@ -195,6 +196,7 @@ class InventoryService {
             status: 'Cancelled',
             statusHistory,
             deliveries,
+            deliverySummary: summarizeDeliveries(deliveries),
             cancelledAt: now,
             cancelledBy: 'System',
             cancellationReason: reason

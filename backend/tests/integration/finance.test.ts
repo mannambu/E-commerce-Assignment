@@ -249,7 +249,15 @@ test('COD finance HTTP and privacy on an isolated replica set', { timeout: 18000
       for (const cost_price of [-1, 1.5, 'bad', true])
         assert.equal((await api(`/foods/${foodId}`, UserRole.ADMIN, 'PATCH', { cost_price })).status, 422)
       for (const cost_price of [0, null]) {
-        assert.equal((await api(`/foods/${foodId}`, UserRole.ADMIN, 'PATCH', { cost_price })).status, 200)
+        assert.equal(
+          (
+            await api(`/foods/${foodId}`, UserRole.ADMIN, 'PATCH', {
+              cost_price,
+              expectedVersion: (await db.foods.findOne({ _id: new ObjectId(foodId) }))!.version
+            })
+          ).status,
+          200
+        )
         assert.equal((await db.foods.findOne({ _id: new ObjectId(foodId) }))!.cost_price, cost_price)
       }
     }

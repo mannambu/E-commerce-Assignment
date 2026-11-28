@@ -1,3 +1,5 @@
+import { foodAllowed, suggestDay } from '~/utils/menu'
+import { getKitchenCutoff, parseDeliveryStart } from '~/utils/delivery'
 import { config } from 'dotenv'
 import { ClientSession, Filter, ObjectId } from 'mongodb'
 import { randomInt, randomUUID } from 'node:crypto'
@@ -36,31 +38,15 @@ import emailService from './email.services'
 import { pendingNotificationEmail } from '~/utils/notification-email'
 import { signToken, verifyToken } from '~/utils/jwt'
 import trackingService from './tracking.services'
-import { calculateHealthMetrics } from '~/utils/health'
+import settingsService from './settings.services'
+import { calculateHealthMetrics, getCalendarWeekBoundsVN } from '~/utils/health'
 import { toLocalDate } from '~/models/schemas/common'
-import { SignOptions } from 'jsonwebtoken'
-
 config()
 
 const MAX_LOGIN_ATTEMPTS = 5
-const ACCOUNT_LOCK_MINUTES = 5
-const REMEMBER_ME_SECONDS = 30 * 24 * 60 * 60
-
-const parseExpiresIn = (value: string | undefined, fallbackSeconds: number): SignOptions['expiresIn'] => {
-  if (!value || value.trim() === '') return fallbackSeconds
-  const normalized = value.trim()
-  const asNumber = Number(normalized)
-  return Number.isNaN(asNumber) ? (normalized as SignOptions['expiresIn']) : asNumber
-}
-
-type MealSlot = 'Breakfast' | 'Lunch' | 'Dinner' | 'Snack'
-
-const MEAL_CALORIE_RATIOS: Record<MealSlot, number> = {
-  Breakfast: 0.25,
-  Lunch: 0.35,
-  Dinner: 0.3,
-  Snack: 0.1
-}
+const ACCOUNT_LOCK_MINUTES = 15
+const REMEMBER_ME_SECONDS = 7 * 24 * 60 * 60
+const SESSION_IDLE_SECONDS = 15 * 60
 
 class UsersService {
   private normalizeRules(rules?: string[]) {
@@ -75,89 +61,7 @@ class UsersService {
   }
 
   private isFoodAllowed(food: Food, restrictions: string[]) {
-    if (restrictions.length === 0) return true
-
-    const source = [
-      ...food.tags,
-      ...food.ingredients.map((ingredient) => ingredient.name),
-      ...food.ingredients.flatMap((ingredient) => ingredient.allergyTags)
-    ]
-      .join(' | ')
-      .toLowerCase()
-
-    const hasVeganConstraint = restrictions.some((rule) => ['vegan', 'ăn chay', 'an chay'].includes(rule))
-    if (hasVeganConstraint && !food.tags.some((tag) => tag.toLowerCase().includes('vegan'))) {
-      return false
-    }
-
-    return !restrictions.some((rule) => source.includes(rule))
-  }
-
-  private buildMealPlanForDay(foods: Food[], targetCalories: number, recentUsedIds?: Set<string>) {
-    const dayUsed = new Set<string>()
-
-    const meals = (Object.keys(MEAL_CALORIE_RATIOS) as MealSlot[]).map((slot) => {
-      const slotTargetCalories = Math.round(targetCalories * MEAL_CALORIE_RATIOS[slot])
-
-      // 1. Lọc món chưa dùng trong ngày
-      let candidates = foods.filter((food) => !dayUsed.has(String(food._id)))
-
-      // 2. Nếu có recentUsedIds (qua các ngày trong tuần), ưu tiên món chưa dùng gần đây để tăng đa dạng
-      if (recentUsedIds && candidates.some((f) => !recentUsedIds.has(String(f._id)))) {
-        const freshCandidates = candidates.filter((f) => !recentUsedIds.has(String(f._id)))
-        if (freshCandidates.length > 0) {
-          candidates = freshCandidates
-        }
-      }
-
-      const pool = candidates.length > 0 ? candidates : foods
-
-      // Sắp xếp các món theo độ lệch calo so với mục tiêu bữa ăn
-      const sorted = [...pool].sort(
-        (a, b) => Math.abs(a.calories - slotTargetCalories) - Math.abs(b.calories - slotTargetCalories)
-      )
-
-      // Lọc các món gần mục tiêu calo nhất (trong khoảng ±20% hoặc top 4-5 món gần nhất) để tăng tối đa tính đa dạng khi làm mới
-      const closeCandidates = sorted.filter(
-        (f) => Math.abs(f.calories - slotTargetCalories) <= slotTargetCalories * 0.2
-      )
-      const topPool =
-        closeCandidates.length >= 2
-          ? closeCandidates.slice(0, 5)
-          : sorted.slice(0, Math.min(4, sorted.length))
-      const selected = topPool[Math.floor(Math.random() * topPool.length)] || sorted[0]
-
-      if (selected?._id) {
-        dayUsed.add(String(selected._id))
-        if (recentUsedIds) {
-          recentUsedIds.add(String(selected._id))
-        }
-      }
-
-      return {
-        slot,
-        targetCalories: slotTargetCalories,
-        food: selected
-          ? {
-              _id: selected._id,
-              name: selected.name,
-              calories: selected.calories,
-              price: selected.price,
-              nutrition: selected.nutrition,
-              images: selected.images
-            }
-          : null
-      }
-    })
-
-    const totalCalories = meals.reduce((sum, meal) => sum + (meal.food?.calories || 0), 0)
-
-    return {
-      meals,
-      totalCalories,
-      targetCalories,
-      deltaCalories: totalCalories - targetCalories
-    }
+    return foodAllowed(food, restrictions)
   }
 
   private async signSessionTokens(user: User, sessionId: string, rememberMe = false, exp?: number) {
@@ -168,25 +72,19 @@ class UsersService {
       sessionId,
       tokenVersion: user.tokenVersion ?? 0
     }
+    const now = Math.floor(Date.now() / 1000)
+    const deadline = exp ?? now + (rememberMe ? REMEMBER_ME_SECONDS : SESSION_IDLE_SECONDS)
     const [access_token, refresh_token] = await Promise.all([
       signToken({
-        payload: { ...payload, token_type: TokenType.AccessToken },
-        privateKey: process.env.JWT_SECRET_ACCESS_TOKEN as string,
-        options: { expiresIn: parseExpiresIn(process.env.ACCESS_TOKEN_EXPIRES_IN, 15 * 60) }
+        payload: { ...payload, token_type: TokenType.AccessToken, exp: Math.min(deadline, now + SESSION_IDLE_SECONDS) },
+        privateKey: process.env.JWT_SECRET_ACCESS_TOKEN as string
       }),
       signToken({
-        payload: { ...payload, token_type: TokenType.RefreshToken, jti: randomUUID(), ...(exp ? { exp } : {}) },
-        privateKey: process.env.JWT_SECRET_REFRESH_TOKEN as string,
-        options: exp
-          ? {}
-          : {
-              expiresIn: rememberMe
-                ? REMEMBER_ME_SECONDS
-                : parseExpiresIn(process.env.REFRESH_TOKEN_EXPIRES_IN, 7 * 24 * 60 * 60)
-            }
+        payload: { ...payload, token_type: TokenType.RefreshToken, jti: randomUUID(), exp: deadline },
+        privateKey: process.env.JWT_SECRET_REFRESH_TOKEN as string
       })
     ])
-    return { access_token, refresh_token }
+    return { access_token, refresh_token, sessionExpiresAt: new Date(deadline * 1000) }
   }
 
   private async createSession(user: User, rememberMe = false) {
@@ -204,7 +102,9 @@ class UsersService {
         token: hashToken(tokens.refresh_token),
         tokenVersion: user.tokenVersion ?? 0,
         iat,
-        exp
+        exp,
+        rememberMe,
+        last_used_at: new Date()
       })
     )
     return { ...tokens, role: user.role }
@@ -233,6 +133,7 @@ class UsersService {
       user_id: user._id,
       tokenVersion: payload.tokenVersion,
       revoked_at: null,
+      policyVersion: 2,
       exp: { $gt: new Date() },
       ...(refreshToken ? { token: hashToken(refreshToken) } : {})
     })
@@ -268,6 +169,15 @@ class UsersService {
   }
 
   async refreshToken({ refresh_token }: { refresh_token: string }) {
+    return this.rotateSession(refresh_token, false)
+  }
+
+  // Called only for an explicit user interaction, never by polling/refresh timers.
+  async recordSessionActivity(refresh_token: string) {
+    return this.rotateSession(refresh_token, true)
+  }
+
+  private async rotateSession(refresh_token: string, activeInteraction: boolean) {
     const decoded = await verifyToken({
       token: refresh_token,
       secretOrPublicKey: process.env.JWT_SECRET_REFRESH_TOKEN as string
@@ -275,17 +185,30 @@ class UsersService {
     if (decoded.token_type !== TokenType.RefreshToken)
       throw new ErrorWithStatus({ status: 401, message: 'Invalid refresh token' })
     const user = await this.validateSession(decoded, refresh_token)
-    const tokens = await this.signSessionTokens(user, decoded.sessionId!, false, decoded.exp)
-    // Compare-and-set: only one request can rotate the same refresh token.
+    const now = new Date()
+    const filter = {
+      sessionId: new ObjectId(decoded.sessionId),
+      user_id: user._id,
+      tokenVersion: user.tokenVersion ?? 0,
+      token: hashToken(refresh_token),
+      revoked_at: null,
+      policyVersion: 2,
+      exp: { $gt: now }
+    }
+    const session = await databaseService.sessions.findOne(filter)
+    if (!session) throw new ErrorWithStatus({ status: 401, message: 'Invalid or revoked session' })
+    const deadline = activeInteraction
+      ? Math.floor(now.getTime() / 1000) + (session.rememberMe ? REMEMBER_ME_SECONDS : SESSION_IDLE_SECONDS)
+      : Math.floor(session.exp.getTime() / 1000)
+    const tokens = await this.signSessionTokens(user, decoded.sessionId!, session.rememberMe, deadline)
     const result = await databaseService.sessions.updateOne(
+      { ...filter, exp: { $gt: new Date() } },
       {
-        sessionId: new ObjectId(decoded.sessionId),
-        user_id: user._id,
-        token: hashToken(refresh_token),
-        revoked_at: null,
-        exp: { $gt: new Date() }
-      },
-      { $set: { token: hashToken(tokens.refresh_token), last_used_at: new Date() } }
+        $set: {
+          token: hashToken(tokens.refresh_token),
+          ...(activeInteraction ? { exp: tokens.sessionExpiresAt, last_used_at: now } : {})
+        }
+      }
     )
     if (result.modifiedCount !== 1)
       throw new ErrorWithStatus({ status: 401, message: 'Refresh token already used or revoked' })
@@ -305,7 +228,13 @@ class UsersService {
       { returnDocument: 'after' }
     )
     if (updated && updated.loginAttempts >= MAX_LOGIN_ATTEMPTS) {
-      await databaseService.users.updateOne(
+      const now = new Date()
+      const repeated =
+        updated.lastLoginLockAt instanceof Date && now.getTime() - updated.lastLoginLockAt.getTime() <= 3600000
+      const lockMinutes = repeated
+        ? Math.min((updated.loginLockMinutes || ACCOUNT_LOCK_MINUTES) * 2, 120)
+        : ACCOUNT_LOCK_MINUTES
+      const lockResult = await databaseService.users.updateOne(
         {
           _id: user._id,
           password: user.password,
@@ -315,14 +244,19 @@ class UsersService {
         {
           $set: {
             account_status: AccountStatus.LOCKED,
-            locked_until: new Date(Date.now() + ACCOUNT_LOCK_MINUTES * 60 * 1000),
+            locked_until: new Date(now.getTime() + lockMinutes * 60 * 1000),
+            lastLoginLockAt: now,
+            loginLockMinutes: lockMinutes,
             loginAttempts: 0
           },
           $inc: { tokenVersion: 1 },
           $currentDate: { updated_at: true }
         }
       )
-      throw new ErrorWithStatus({ message: USERS_MESSAGES.TOO_MANY_LOGIN_ATTEMPTS, status: HTTP_STATUS.BAD_REQUEST })
+      throw Object.assign(
+        new ErrorWithStatus({ message: USERS_MESSAGES.TOO_MANY_LOGIN_ATTEMPTS, status: HTTP_STATUS.BAD_REQUEST }),
+        lockResult.matchedCount ? { locked_until: new Date(now.getTime() + lockMinutes * 60000) } : {}
+      )
     }
     throw new ErrorWithStatus({
       message: USERS_MESSAGES.EMAIL_OR_PASSWORD_IS_INCORRECT,
@@ -359,10 +293,13 @@ class UsersService {
     }
 
     if (user.account_status === AccountStatus.LOCKED && user.locked_until && user.locked_until > new Date()) {
-      throw new ErrorWithStatus({
-        message: USERS_MESSAGES.ACCOUNT_IS_TEMPORARILY_LOCKED,
-        status: HTTP_STATUS.BAD_REQUEST
-      })
+      throw Object.assign(
+        new ErrorWithStatus({
+          message: USERS_MESSAGES.ACCOUNT_IS_TEMPORARILY_LOCKED,
+          status: HTTP_STATUS.BAD_REQUEST
+        }),
+        { locked_until: user.locked_until }
+      )
     }
 
     if (!(await verifyPassword(payload.password, user.password))) {
@@ -874,34 +811,97 @@ class UsersService {
       age: number
       heightCm: number
       weightKg: number
+      targetWeightKg?: number
       activityLevel: ActivityLevel
       goal: HealthGoal
       allergies?: string[]
     }
   ) {
     const allergies = this.normalizeRules(payload.allergies)
-    const metrics = calculateHealthMetrics(payload)
+    const existing = await trackingService.getEffectiveHealthUser(user_id)
+    const healthConfig = await settingsService.getHealthConfig()
+    const week = getCalendarWeekBoundsVN()
+    const existingProfile = existing?.healthProfile
+    const hasGoalChange = Boolean(existingProfile && existingProfile.goal !== payload.goal)
 
-    const healthProfile: HealthProfile = {
-      ...payload,
-      allergies,
-      ...metrics
+    let activeWeeklyOrder = false
+    if (hasGoalChange) {
+      const found = await databaseService.orders.findOne(
+        {
+          userId: new ObjectId(user_id),
+          packageType: 'WEEKLY_7D',
+          status: { $nin: ['Cancelled', 'Rejected', 'Completed'] },
+          'deliveries.date': { $gte: week.weekStart, $lte: week.weekEnd }
+        },
+        { projection: { _id: 1 } }
+      )
+      activeWeeklyOrder = Boolean(found)
     }
 
-    await trackingService.saveHealthProfile(user_id, healthProfile, 'ProfileUpdate')
+    const shouldScheduleNextWeek = hasGoalChange && (week.dayOfWeek > 1 || activeWeeklyOrder)
+
+    const effectiveGoal = shouldScheduleNextWeek ? existingProfile!.goal : payload.goal
+    const metrics = calculateHealthMetrics({ ...payload, goal: effectiveGoal }, healthConfig)
+
+    let pendingGoalChange = existingProfile?.pendingGoalChange
+    if (shouldScheduleNextWeek) {
+      const pendingMetrics = calculateHealthMetrics(payload, healthConfig)
+      pendingGoalChange = {
+        goal: payload.goal,
+        effectiveFromDate: week.nextWeekStart,
+        effectiveEndDate: week.nextWeekEnd,
+        requestedAt: new Date(),
+        targetCalories: pendingMetrics.targetCalories,
+        exactTargetCalories: pendingMetrics.exactMetrics.targetCalories,
+        targetAdjustedToBmr: pendingMetrics.targetAdjustedToBmr,
+        macroDistribution: pendingMetrics.macroDistribution
+      }
+    } else if (existingProfile && existingProfile.goal === payload.goal) {
+      // Keep any pending goal change only if it's still for a future week and goal wasn't reverted to it
+      if (
+        pendingGoalChange &&
+        (pendingGoalChange.goal === payload.goal || week.today >= pendingGoalChange.effectiveFromDate)
+      ) {
+        pendingGoalChange = undefined
+      }
+    } else {
+      pendingGoalChange = undefined
+    }
+
+    const targetWeightKg = payload.targetWeightKg ?? existingProfile?.targetWeightKg
+    const healthProfile: HealthProfile = {
+      gender: payload.gender,
+      age: payload.age,
+      heightCm: payload.heightCm,
+      weightKg: payload.weightKg,
+      ...(targetWeightKg !== undefined ? { targetWeightKg } : {}),
+      activityLevel: payload.activityLevel,
+      goal: effectiveGoal,
+      allergies,
+      ...metrics,
+      ...(pendingGoalChange ? { pendingGoalChange } : {})
+    }
+
+    await trackingService.saveHealthProfile(user_id, healthProfile, existingProfile ? 'ProfileUpdate' : 'InitialSurvey')
     const updated = await databaseService.users.findOne({ _id: new ObjectId(user_id) })
 
     return {
       profile: updated?.healthProfile,
-      metrics
+      metrics,
+      goalChangeScheduled: shouldScheduleNextWeek,
+      ...(shouldScheduleNextWeek
+        ? {
+            pendingGoalChange,
+            effectiveFromDate: week.nextWeekStart,
+            effectiveRange: { from: week.nextWeekStart, to: week.nextWeekEnd },
+            scheduleNotice: `Thay đổi mục tiêu giữa tuần đã được lên lịch áp dụng từ chu kỳ tuần tới (${week.nextWeekStart} – ${week.nextWeekEnd}). Đơn hàng và thực đơn tuần hiện tại được giữ nguyên.`
+          }
+        : {})
     }
   }
 
   async getHealthMetrics(user_id: string) {
-    const user = await databaseService.users.findOne(
-      { _id: new ObjectId(user_id) },
-      { projection: { healthProfile: 1 } }
-    )
+    const user = await trackingService.getEffectiveHealthUser(user_id)
 
     if (!user?.healthProfile) {
       throw new ErrorWithStatus({
@@ -909,6 +909,8 @@ class UsersService {
         status: HTTP_STATUS.NOT_FOUND
       })
     }
+
+    const currentProfile = user.healthProfile
 
     const logs = await databaseService.dailyHealthLogs
       .find(
@@ -922,16 +924,13 @@ class UsersService {
       .sort((a, b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime())
 
     return {
-      ...user.healthProfile,
+      ...currentProfile,
       history
     }
   }
 
   async recommendMeals(user_id: string, days: 1 | 7 = 1) {
-    const user = await databaseService.users.findOne(
-      { _id: new ObjectId(user_id) },
-      { projection: { healthProfile: 1 } }
-    )
+    const user = await trackingService.getEffectiveHealthUser(user_id)
 
     if (!user?.healthProfile) {
       throw new ErrorWithStatus({
@@ -943,7 +942,7 @@ class UsersService {
     const restrictions = this.normalizeRules(user.healthProfile.allergies)
 
     const activeFoods = await databaseService.foods
-      .find({ isActive: true, stock: { $gt: 0 } })
+      .find({ isActive: true, $expr: { $gt: ['$stock', { $ifNull: ['$reservedStock', 0] }] } })
       .project<Food>({
         _id: 1,
         name: 1,
@@ -955,45 +954,56 @@ class UsersService {
         tags: 1,
         description: 1,
         stock: 1,
+        reservedStock: 1,
         isActive: 1
       })
       .toArray()
 
     const allowedFoods = activeFoods.filter((food) => this.isFoodAllowed(food, restrictions))
-    if (allowedFoods.length === 0) {
-      throw new ErrorWithStatus({
-        message: USERS_MESSAGES.NO_FOOD_MATCHES_RESTRICTIONS,
-        status: HTTP_STATUS.NOT_FOUND
-      })
-    }
-
-    const targetCalories =
-      user.healthProfile.targetCalories || calculateHealthMetrics(user.healthProfile).targetCalories
-
     const now = new Date()
     const todayVN = toLocalDate(now)
     const [y, m, d] = todayVN.split('-').map(Number)
 
     // Xác định ngày bắt đầu:
     // Đơn lẻ 1 ngày (FOOD): bắt đầu từ hôm nay theo giờ Việt Nam
-    // Gói tuần 7 ngày (COMBO): bếp chốt lúc 20:00 ngày hôm trước, nên nếu trước 20:00 VN thì bắt đầu từ ngày mai, nếu sau 20:00 VN thì ngày kia
-    const vnHour = (now.getUTCHours() + 7) % 24
-    const startOffset = days === 1 ? 0 : vnHour < 20 ? 1 : 2
+    // Gói tuần chọn ngày đầu tiên còn trước cutoff cấu hình; checkout vẫn kiểm tra lại.
+    const rules = await settingsService.getCommerceRules()
+    let startOffset = days === 1 ? 0 : 1
+    if (days === 7) {
+      while (startOffset <= 31) {
+        const date = toLocalDate(new Date(Date.UTC(y, m - 1, d + startOffset, 12)))
+        if (getKitchenCutoff(parseDeliveryStart(date), rules) > now) break
+        startOffset++
+      }
+      if (startOffset > 31)
+        throw new ErrorWithStatus({ status: 409, message: 'Không tìm được lịch giao phù hợp cutoff' })
+    }
+    const firstPlanDate = toLocalDate(new Date(Date.UTC(y, m - 1, d + startOffset, 12, 0, 0)))
 
-    const weeklyUsed = new Set<string>()
+    const pendingGoal = user.healthProfile.pendingGoalChange
+    const usePendingGoal = Boolean(pendingGoal && firstPlanDate >= pendingGoal.effectiveFromDate)
+
+    const targetCalories = usePendingGoal
+      ? pendingGoal!.targetCalories
+      : user.healthProfile.targetCalories || calculateHealthMetrics(user.healthProfile).targetCalories
+
+    const weeklyUsed = new Map<string, number>()
 
     const plans = Array.from({ length: days }).map((_, index) => {
       const curDate = new Date(Date.UTC(y, m - 1, d + startOffset + index, 12, 0, 0))
       const dateStr = toLocalDate(curDate)
 
-      if (weeklyUsed.size >= Math.max(1, allowedFoods.length - 2)) {
-        weeklyUsed.clear()
-      }
-
       return {
         day: index + 1,
         date: dateStr,
-        ...this.buildMealPlanForDay(allowedFoods, targetCalories, weeklyUsed)
+        ...suggestDay(
+          allowedFoods,
+          pendingGoal && dateStr >= pendingGoal.effectiveFromDate
+            ? pendingGoal.targetCalories
+            : user.healthProfile!.targetCalories || targetCalories,
+          weeklyUsed,
+          days === 7
+        )
       }
     })
 
@@ -1001,6 +1011,7 @@ class UsersService {
       days,
       targetCalories,
       restrictions,
+      allergyFilterLabel: `Đã lọc dị ứng: ${restrictions.join(', ') || 'Không có'}`,
       plans
     }
   }
@@ -1027,13 +1038,15 @@ class UsersService {
     }
 
     const restrictions = this.normalizeRules(user.healthProfile.allergies)
-    const expectedCalories = target_calories || currentFood.calories
+    // Candidate bounds always refer to the original dish, not a client supplied target.
+    void target_calories
+    const expectedCalories = currentFood.calories
 
     const candidates = await databaseService.foods
       .find({
         _id: { $ne: new ObjectId(current_food_id) },
         isActive: true,
-        stock: { $gt: 0 }
+        $expr: { $gt: ['$stock', { $ifNull: ['$reservedStock', 0] }] }
       })
       .project<Food>({
         _id: 1,
@@ -1046,6 +1059,7 @@ class UsersService {
         tags: 1,
         description: 1,
         stock: 1,
+        reservedStock: 1,
         isActive: 1
       })
       .toArray()
@@ -1058,7 +1072,14 @@ class UsersService {
     )
 
     const sortedCandidates = [...withinCalorieBounds].sort(
-      (a, b) => Math.abs(a.calories - expectedCalories) - Math.abs(b.calories - expectedCalories)
+      (a, b) =>
+        Math.abs(a.calories - expectedCalories) - Math.abs(b.calories - expectedCalories) ||
+        Math.abs(a.nutrition.protein - currentFood.nutrition.protein) +
+          Math.abs(a.nutrition.carb - currentFood.nutrition.carb) +
+          Math.abs(a.nutrition.fat - currentFood.nutrition.fat) -
+          (Math.abs(b.nutrition.protein - currentFood.nutrition.protein) +
+            Math.abs(b.nutrition.carb - currentFood.nutrition.carb) +
+            Math.abs(b.nutrition.fat - currentFood.nutrition.fat))
     )
     const nextFood = sortedCandidates[0]
 
