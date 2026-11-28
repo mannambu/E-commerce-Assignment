@@ -22,8 +22,10 @@ import ReviewSection from '@/components/customer/ReviewSection';
 import { useAuth } from '@/context/AuthContext';
 
 type UserOrder = {
+  _id: string;
   status?: string;
   deliveries?: Array<{
+    _id: string;
     status?: string;
     items?: Array<{
       foodId?: string;
@@ -46,7 +48,7 @@ export default function FoodDetails() {
   const [foodItem, setFoodItem] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [canReviewFood, setCanReviewFood] = useState(false);
+  const [reviewContext, setReviewContext] = useState<{ orderId: string; deliveryId: string } | null>(null);
   const [addedToast, setAddedToast] = useState<string | null>(null);
 
   const fetchFoodItem = async () => {
@@ -71,7 +73,7 @@ export default function FoodDetails() {
   useEffect(() => {
     const fetchReviewEligibility = async () => {
       if (!isAuthenticated || !id) {
-        setCanReviewFood(false);
+        setReviewContext(null);
         return;
       }
 
@@ -79,19 +81,18 @@ export default function FoodDetails() {
         const res = await api.get('/orders');
         const orders = Array.isArray(res.data?.result) ? (res.data.result as UserOrder[]) : [];
 
-        const eligible = orders.some((order) => {
-          const deliveries = Array.isArray(order.deliveries) ? order.deliveries : [];
-          if (deliveries.some((del) => del.status === 'Completed' && (del.items || []).some((it) => String(it.foodId || it.itemId || '') === String(id)))) {
-            return true;
-          }
-          if (order.status !== 'Completed') return false;
-          const items = Array.isArray(order.items) ? order.items : [];
-          return items.some((item) => String(item.foodId || item.itemId || '') === String(id));
-        });
+        const eligibleDelivery = orders
+          .flatMap((order) => (order.deliveries || [])
+            .filter((delivery) =>
+              delivery.status === 'Completed' &&
+              (delivery.items || []).some((item) => String(item.foodId || item.itemId || '') === String(id))
+            )
+            .map((delivery) => ({ orderId: order._id, deliveryId: delivery._id })))
+          .find((context) => context.orderId && context.deliveryId);
 
-        setCanReviewFood(eligible);
+        setReviewContext(eligibleDelivery || null);
       } catch {
-        setCanReviewFood(false);
+        setReviewContext(null);
       }
     };
 
@@ -488,7 +489,9 @@ export default function FoodDetails() {
           targetType="Food"
           targetId={String(foodItem._id || '')}
           title={foodItem.isCombo ? 'Đánh giá combo' : 'Đánh giá món ăn'}
-          canCreateReview={canReviewFood}
+          orderId={reviewContext?.orderId}
+          deliveryId={reviewContext?.deliveryId}
+          canCreateReview={Boolean(reviewContext)}
           createBlockedReason="Chỉ khách hàng có đơn hàng đã hoàn thành chứa món này mới được đánh giá."
         />
       </main>

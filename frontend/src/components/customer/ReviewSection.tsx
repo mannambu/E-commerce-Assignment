@@ -20,6 +20,8 @@ type ReviewItem = {
 type ReviewSectionProps = {
   targetType: ReviewTargetType;
   targetId?: string;
+  orderId?: string;
+  deliveryId?: string;
   title: string;
   canCreateReview?: boolean;
   createBlockedReason?: string;
@@ -49,6 +51,8 @@ const renderStars = (value: number, interactive = false, onSelect?: (star: numbe
 export default function ReviewSection({
   targetType,
   targetId,
+  orderId,
+  deliveryId,
   title,
   canCreateReview = true,
   createBlockedReason,
@@ -123,6 +127,10 @@ export default function ReviewSection({
       setError('Bạn chỉ có thể tải lên tối đa 3 ảnh cho mỗi đánh giá.');
       return;
     }
+    if (Array.from(files).some((file) => !file.type.startsWith('image/') || file.size > 5 * 1024 * 1024)) {
+      setError('Mỗi tệp phải là ảnh và không vượt quá 5 MB.');
+      return;
+    }
 
     try {
       setIsUploading(true);
@@ -134,10 +142,11 @@ export default function ReviewSection({
         const res = await api.post('/medias/upload-image', formData, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
-        const url = res.data?.result?.[0]?.url || res.data?.result?.url || res.data?.url;
-        if (url) {
-          setImages((prev) => [...prev, url]);
+        const url = res.data?.result?.[0];
+        if (typeof url !== 'string' || !url.startsWith('https://')) {
+          throw new Error('API không trả về URL ảnh HTTPS hợp lệ.');
         }
+        setImages((prev) => [...prev, url]);
       }
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Tải ảnh lên thất bại. Vui lòng thử lại.');
@@ -155,6 +164,10 @@ export default function ReviewSection({
     if (!targetId) return;
     if (!myReview && !canCreateReview) {
       setNotice(createBlockedReason || 'Bạn chưa đủ điều kiện để đánh giá mục này.');
+      return;
+    }
+    if (!myReview && (!orderId || !deliveryId)) {
+      setError('Không tìm thấy đơn hàng và ngày giao đủ điều kiện để đánh giá.');
       return;
     }
     if (myReview && !canEditMyReview) {
@@ -180,8 +193,9 @@ export default function ReviewSection({
         setNotice('Đã cập nhật đánh giá thành công.');
       } else {
         await api.post('/reviews', {
-          targetType,
-          targetId,
+          foodId: targetId,
+          orderId,
+          deliveryId,
           rating,
           comment: comment.trim(),
           images

@@ -190,7 +190,7 @@ export default function AdminMenu() {
         <button className={actionClass} disabled={busy} onClick={() => open()}><Plus size={16} />Thêm món ăn</button>
       </div>
 
-      <form onSubmit={event => { event.preventDefault(); setQuery(search.trim()); setPage(1); }} className="flex flex-wrap gap-3">
+      <form onSubmit={event => { event.preventDefault(); setQuery(search.trim()); setPage(1); }} className="flex flex-wrap items-center gap-3">
 
         <input
           aria-label="Tìm món ăn"
@@ -221,6 +221,15 @@ export default function AdminMenu() {
           <option value="inactive">Đã ẩn (soft-hide)</option>
         </select>
         <button className={secondaryClass}>Tìm kiếm</button>
+        <button
+          type="button"
+          className={secondaryClass}
+          disabled={busy || resource.loading}
+          onClick={resource.reload}
+        >
+          <RefreshCw size={15} className={resource.loading ? 'animate-spin' : ''} />
+          Tải lại
+        </button>
       </form>
 
       <div className="overflow-x-auto">

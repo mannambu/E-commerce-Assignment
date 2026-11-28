@@ -70,6 +70,7 @@ export default function UserDiary() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
+  const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
 
   // Calorie State
   const [targetCalories, setTargetCalories] = useState(2000);
@@ -182,6 +183,7 @@ export default function UserDiary() {
       const todayCal = todayCalRes.data?.result;
       if (todayCal) {
         setTodayCalories(Math.round(Number(todayCal.caloriesConsumed || 0)));
+        setScheduleNotice(todayCal.scheduleNotice || calResult?.scheduleNotice || null);
         if (todayCal.targetCalories) {
           setTargetCalories(Math.round(Number(todayCal.targetCalories)));
         }
@@ -394,6 +396,11 @@ export default function UserDiary() {
 
         <main className="p-4 sm:p-8 space-y-6 sm:space-y-8 overflow-y-auto min-w-0">
           {/* Alerts */}
+          {scheduleNotice && (
+            <div role="status" className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm font-semibold text-blue-900">
+              {scheduleNotice}
+            </div>
+          )}
           {warning && (
             <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-800 flex items-center gap-2">
               <AlertTriangle size={18} className="shrink-0 text-red-600" />

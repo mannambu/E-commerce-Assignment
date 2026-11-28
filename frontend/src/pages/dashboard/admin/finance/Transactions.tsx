@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import AdminPage, { fieldClass, Notice, panelClass, useAdminResource } from '@/components/dashboard/AdminPage';
+import { RefreshCw } from 'lucide-react';
+import AdminPage, { fieldClass, Notice, panelClass, secondaryClass, useAdminResource } from '@/components/dashboard/AdminPage';
 import { dateTime, money } from '@/lib/admin';
 
 type Transaction = { _id: string; kind: string; status: string; amount: number; orderId?: string; deliveryId?: string; method?: string; source: string; occurredAt: string; description?: string; };
@@ -12,12 +13,12 @@ export default function Transactions({ expenses = false }: { expenses?: boolean;
   const [kind, setKind] = useState(expenses ? 'Expense' : '');
   const [status, setStatus] = useState('');
   const rows = (resource.data || []).filter(row => (!kind || row.kind === kind) && (!status || row.status === status) && [row._id, row.orderId, row.description].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
-  return <AdminPage title={expenses ? 'Giao dịch chi phí' : 'Sổ giao dịch'} {...resource} onReload={resource.reload}>
+  return <AdminPage title={expenses ? 'Giao dịch chi phí' : 'Sổ giao dịch'} {...resource}>
 
     <Notice>Hiển thị tối đa 100 giao dịch gần nhất. Khoản hoàn đang chờ chưa phải tiền đã hoàn. Đây là sổ giao dịch để giám sát, không phải báo cáo doanh thu hoặc lợi nhuận đầy đủ.</Notice>
 
     <section className={panelClass + ' space-y-5'}>
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <input
           aria-label="Tìm giao dịch"
           className={fieldClass + ' md:!w-80'}
@@ -44,6 +45,15 @@ export default function Transactions({ expenses = false }: { expenses?: boolean;
             {label}
           </option>)}
         </select>
+        <button
+          type="button"
+          className={secondaryClass}
+          disabled={resource.loading}
+          onClick={resource.reload}
+        >
+          <RefreshCw size={15} className={resource.loading ? 'animate-spin' : ''} />
+          Tải lại
+        </button>
       </div>
 
       <div className="overflow-x-auto">

@@ -18,6 +18,7 @@ const AUTH_EXCLUDED_ENDPOINTS = [
   '/users/logout-all',
   '/users/forgot-password',
   '/users/reset-password',
+  '/users/reset-password',
   '/users/refresh-token',
 ];
 
