@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { waitForSessionRefresh } from '@/services/api';
 import { apiError } from '@/lib/admin';
 
@@ -21,6 +21,16 @@ export default function Sidebar({ role }: SidebarProps) {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    const toggle = () => setMobileOpen((prev) => !prev);
+    window.addEventListener('fitbite-toggle-sidebar', toggle);
+    return () => window.removeEventListener('fitbite-toggle-sidebar', toggle);
+  }, []);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location.pathname]);
 
   const handleLogout = async () => {
     if (isLoggingOut) return;

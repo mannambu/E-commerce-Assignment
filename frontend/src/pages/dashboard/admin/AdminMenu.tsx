@@ -174,7 +174,7 @@ export default function AdminMenu() {
     if (status === 'oos') return food.isActive && avail <= 0;
     return !food.isActive;
   });
-  return <AdminPage title="Quản lý món ăn" {...resource}>
+  return <AdminPage title="Quản lý món ăn" {...resource} onReload={busy ? undefined : resource.reload}>
 
     {error && <Notice error>
       {error}

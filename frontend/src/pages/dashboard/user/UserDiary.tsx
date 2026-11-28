@@ -15,8 +15,6 @@ import {
 } from 'lucide-react';
 import {
   ComposedChart,
-  AreaChart,
-  Area,
   Line,
   XAxis,
   YAxis,
@@ -186,7 +184,7 @@ export default function UserDiary() {
       if (todayCal) {
         setTodayCalories(Math.round(Number(todayCal.caloriesConsumed || 0)));
         setScheduleNotice(todayCal.scheduleNotice || calResult?.scheduleNotice || null);
-        if (Number.isFinite(Number(todayCal.targetCalories))) {
+        if (todayCal.targetCalories) {
           setTargetCalories(Math.round(Number(todayCal.targetCalories)));
         }
       }
@@ -194,6 +192,9 @@ export default function UserDiary() {
       const me = userMeRes.data?.result;
       if (me?.healthProfile) {
         setHealthProfile(me.healthProfile);
+        if (me.healthProfile.targetCalories) {
+          setTargetCalories(Math.round(Number(me.healthProfile.targetCalories)));
+        }
         if (typeof me.healthProfile.targetWeightKg === 'number') {
           setTargetWeightKg(me.healthProfile.targetWeightKg);
         }
@@ -211,6 +212,16 @@ export default function UserDiary() {
   useEffect(() => {
     void fetchTrackingData();
   }, []);
+
+  const handleChangeRange = async (nextRange: WeightRange) => {
+    setWeightRange(nextRange);
+    try {
+      setWarning(null);
+      await fetchWeightSeries(nextRange);
+    } catch (error) {
+      setWarning(apiError(error));
+    }
+  };
 
   const latestWeight = useMemo(() => {
     if (weightHistory.length === 0) return null;
@@ -252,59 +263,6 @@ export default function UserDiary() {
     }
   };
 
-  const executeWeightUpdate = async (
-    weight: number,
-    date: string,
-    note: string,
-    confirmAbnormalChange = false
-  ) => {
-    setIsSubmittingWeight(true);
-    setWeightFieldError(null);
-    setWarning(null);
-
-    try {
-      await api.put('/tracking/weight', {
-        date,
-        weightKg: weight,
-        note,
-        confirmAbnormalChange
-      });
-      setFluctuationAlert(null);
-      setFluctuationConfirmed(false);
-      setInputWeight('');
-      setWeightNote('');
-      setSuccessNotice(`Đã cập nhật cân nặng ${weight} kg vào ngày ${date}!`);
-      setTimeout(() => setSuccessNotice(null), 3500);
-      await refreshUser();
-      window.dispatchEvent(new Event('fitbite-profile-updated'));
-      await fetchTrackingData(weightRange);
-    } catch (error: any) {
-      const data = error?.response?.data;
-      if (error?.response?.status === 409 && (data?.warning || data?.requiresConfirmation)) {
-        const abnormalWarning = data.warning;
-        setFluctuationAlert({
-          message: data.message || abnormalWarning?.message || 'Cân nặng có biến động bất thường.',
-          diffKg: Number(abnormalWarning?.diffKg || 0),
-          percentDiff: Number(abnormalWarning?.percentDiff || 0),
-          pendingWeight: weight,
-          pendingDate: date,
-          pendingNote: note,
-          referenceWeightKg: abnormalWarning?.referenceWeightKg
-        });
-        setFluctuationConfirmed(false);
-      } else {
-        const msg = apiError(error);
-        if (error?.response?.status === 422) {
-          setWeightFieldError(msg);
-        } else {
-          setWarning(msg);
-        }
-      }
-    } finally {
-      setIsSubmittingWeight(false);
-    }
-  };
-
   const handleRequestUpdateWeight = async () => {
     setWeightFieldError(null);
     setWarning(null);
@@ -323,14 +281,65 @@ export default function UserDiary() {
     await executeWeightUpdate(weightNum, weightDate, weightNote.trim(), false);
   };
 
-  const handleChangeRange = async (range: WeightRange) => {
-    setWeightRange(range);
-    await fetchTrackingData(range);
+  const executeWeightUpdate = async (
+    w: number,
+    d: string,
+    noteText: string,
+    confirmAbnormalChange: boolean
+  ) => {
+    try {
+      setIsSubmittingWeight(true);
+      setWarning(null);
+      setWeightFieldError(null);
+
+      const response = await api.put('/tracking/weight', {
+        date: d,
+        weightKg: w,
+        ...(noteText ? { note: noteText } : {}),
+        ...(confirmAbnormalChange ? { confirmAbnormalChange: true } : {})
+      });
+
+      const result = response.data?.result;
+      setInputWeight('');
+      setWeightNote('');
+      setFluctuationAlert(null);
+      setFluctuationConfirmed(false);
+
+      const safetyNote = result?.safetyWarning ? ` (${result.safetyWarning})` : '';
+      setSuccessNotice(`Đã cập nhật cân nặng ${w} kg thành công!${safetyNote}`);
+      setTimeout(() => setSuccessNotice(null), 4500);
+
+      await Promise.all([fetchTrackingData(), refreshUser()]);
+      window.dispatchEvent(new Event('fitbite-profile-updated'));
+    } catch (error: any) {
+      const data = error?.response?.data;
+      if (data?.requiresConfirmation && data?.warning) {
+        setFluctuationAlert({
+          message: data.warning.message || data.message,
+          diffKg: Number(data.warning.diffKg || 0),
+          percentDiff: Number(data.warning.percentDiff || 0),
+          pendingWeight: w,
+          pendingDate: d,
+          pendingNote: noteText,
+          referenceWeightKg: data.warning.referenceWeightKg
+        });
+        setFluctuationConfirmed(false);
+        return;
+      }
+      const msg = apiError(error);
+      if (error?.response?.status === 422) {
+        setWeightFieldError(msg);
+      } else {
+        setWarning(msg);
+      }
+    } finally {
+      setIsSubmittingWeight(false);
+    }
   };
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen bg-[#faf8f5]">
+      <div className="flex min-h-screen role-page-shell">
         <Sidebar role="user" />
         <div className="flex-1 flex flex-col min-w-0">
           <Header title="Nhật ký dinh dưỡng & Cân nặng" userRole="Người dùng" hideSearch={true} />
@@ -379,71 +388,19 @@ export default function UserDiary() {
   const displayedTarget = healthProfile?.targetCalories ? Math.round(healthProfile.targetCalories) : targetCalories;
 
   return (
-    <div className="flex min-h-screen bg-[#faf8f5] relative overflow-hidden">
-      
-      {/* Background dải sóng mờ pastel */}
-      <div className="pointer-events-none absolute inset-0 w-full h-full z-0 overflow-hidden">
-        <svg
-          className="w-full h-full"
-          viewBox="0 0 1440 900"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          preserveAspectRatio="none"
-        >
-          <defs>
-            <linearGradient id="diary-wave-orange" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#ff9a44" />
-              <stop offset="100%" stopColor="#fc6076" />
-            </linearGradient>
-            <linearGradient id="diary-wave-mint" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#80d0c7" />
-              <stop offset="100%" stopColor="#0093e9" />
-            </linearGradient>
-            <linearGradient id="diary-wave-blue" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#74ebd5" />
-              <stop offset="100%" stopColor="#9aceff" />
-            </linearGradient>
-            <linearGradient id="diary-wave-pink" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#ff9a9e" />
-              <stop offset="100%" stopColor="#fecfef" />
-            </linearGradient>
-          </defs>
-
-          <path
-            d="M-100,-50 C300,100 450,280 150,450 C-100,550 -200,300 -100,-50 Z"
-            fill="url(#diary-wave-orange)"
-            className="opacity-20 blur-3xl"
-          />
-          <path
-            d="M800,-100 C1100,50 1550,150 1550,400 C1300,450 950,250 800,-100 Z"
-            fill="url(#diary-wave-mint)"
-            className="opacity-15 blur-3xl"
-          />
-          <path
-            d="M-150,550 C200,450 450,700 250,950 C0,1050 -150,850 -150,550 Z"
-            fill="url(#diary-wave-blue)"
-            className="opacity-15 blur-3xl"
-          />
-          <path
-            d="M900,500 C1250,550 1600,700 1500,1000 C1100,1000 850,750 900,500 Z"
-            fill="url(#diary-wave-pink)"
-            className="opacity-20 blur-3xl"
-          />
-        </svg>
-      </div>
-
+    <div className="flex min-h-screen role-page-shell">
       <Sidebar role="user" />
 
-      <div className="flex-1 flex flex-col min-w-0 z-10">
+      <div className="flex-1 flex flex-col min-w-0">
         <Header title="Nhật ký dinh dưỡng & Cân nặng" userRole="Người dùng" hideSearch={true} />
 
-        <main className="p-8 space-y-8 overflow-y-auto min-w-0">
+        <main className="p-4 sm:p-8 space-y-6 sm:space-y-8 overflow-y-auto min-w-0">
+          {/* Alerts */}
           {scheduleNotice && (
             <div role="status" className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm font-semibold text-blue-900">
               {scheduleNotice}
             </div>
           )}
-
           {warning && (
             <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-800 flex items-center gap-2">
               <AlertTriangle size={18} className="shrink-0 text-red-600" />
@@ -458,6 +415,7 @@ export default function UserDiary() {
             </div>
           )}
 
+          {/* Calorie Exceeded Warning Badge (Icon + Text, NFR-USA-004) */}
           {isExceededTarget && (
             <div className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-900 flex items-center gap-3 shadow-xs">
               <AlertTriangle size={24} className="text-amber-600 shrink-0" />
@@ -473,10 +431,10 @@ export default function UserDiary() {
           )}
 
           {/* Calorie Tracking Dashboard */}
-          <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <article className="bg-white/90 backdrop-blur-md p-6 rounded-[28px] shadow-xs border border-white/80 flex flex-col justify-between">
+          <section className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+            <article className="bg-white p-6 rounded-[28px] shadow-xs border border-gray-100 flex flex-col justify-between">
               <div>
-                <p className="text-xs font-extrabold text-orange-400 uppercase tracking-wider">CALORIES HÔM NAY</p>
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Calories hôm nay</p>
                 <p className="text-3xl font-black text-gray-900 mt-2">
                   {todayCalories.toLocaleString('vi-VN')}{' '}
                   <span className="text-xs font-bold text-gray-400">kcal</span>
@@ -499,9 +457,9 @@ export default function UserDiary() {
               </div>
             </article>
 
-            <article className="bg-white/90 backdrop-blur-md p-6 rounded-[28px] shadow-xs border border-white/80 flex flex-col justify-between">
+            <article className="bg-white p-6 rounded-[28px] shadow-xs border border-gray-100 flex flex-col justify-between">
               <div>
-                <p className="text-xs font-extrabold text-orange-400 uppercase tracking-wider">MỤC TIÊU MỖI NGÀY</p>
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Mục tiêu mỗi ngày</p>
                 <p className="text-3xl font-black text-gray-900 mt-2">
                   {targetCalories.toLocaleString('vi-VN')}{' '}
                   <span className="text-xs font-bold text-gray-400">kcal</span>
@@ -512,9 +470,9 @@ export default function UserDiary() {
               </p>
             </article>
 
-            <article className="bg-white/90 backdrop-blur-md p-6 rounded-[28px] shadow-xs border border-white/80 flex flex-col justify-between">
+            <article className="bg-white p-6 rounded-[28px] shadow-xs border border-gray-100 flex flex-col justify-between">
               <div>
-                <p className="text-xs font-extrabold text-orange-400 uppercase tracking-wider">CALORIES CÒN LẠI</p>
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Calories còn lại</p>
                 <p
                   className={cn(
                     'text-3xl font-black mt-2',
@@ -839,7 +797,7 @@ export default function UserDiary() {
           </section>
 
           {/* Manual Calorie Entry Form */}
-          <section className="bg-white/90 backdrop-blur-md p-8 rounded-[32px] shadow-xs border border-white/80 space-y-6">
+          <section className="bg-white p-5 sm:p-8 rounded-[32px] shadow-xs border border-gray-100 space-y-6">
             <div className="flex items-center gap-3">
               <Plus size={22} className="text-gray-900" />
               <h2 className="text-xl font-black text-gray-900">Ghi nhận calories từ món ăn ngoài thực đơn</h2>
@@ -879,11 +837,10 @@ export default function UserDiary() {
               </Button>
             </div>
           </section>
-
         </main>
       </div>
 
-      {/* Modal Cảnh báo Biến động Cân nặng */}
+      {/* Fluctuation Confirmation Warning Modal (FR-HLT-012) */}
       {fluctuationAlert && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs" role="dialog" aria-modal="true" aria-labelledby="fluctuation-title">
           <div className="bg-white rounded-[32px] p-6 sm:p-8 max-w-md w-full space-y-6 shadow-2xl">

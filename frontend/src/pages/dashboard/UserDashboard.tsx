@@ -61,7 +61,7 @@ type UserOrder = {
   orderCode?: string;
   status: OrderStatus;
   grandTotal: number;
-  packageType: 'ONE_DAY' | 'WEEKLY_7D';
+  packageType: 'ONE_DAY' | 'Day' | 'WEEKLY_7D';
   version?: number;
   deliveryAddress?: string;
   deliveryDate?: string;
@@ -73,6 +73,15 @@ type UserOrder = {
     failedDays: number;
     pendingDays: number;
   };
+  items?: Array<{
+    itemId?: string;
+    foodId?: string;
+    name?: string;
+    foodName?: string;
+    price?: number;
+    quantity?: number;
+    image?: string;
+  }>;
   deliveries?: OrderDelivery[];
   statusHistory?: OrderStatusHistory[];
   createdAt?: string;
@@ -253,7 +262,16 @@ export default function UserDashboard() {
         mealSlot: item.mealSlot || del.mealSlot
       }))
     );
-    return fromDeliveries;
+    if (fromDeliveries.length > 0) return fromDeliveries;
+    return (order.items || []).map((it) => ({
+      foodId: String(it.foodId || it.itemId || ''),
+      name: it.foodName || it.name || 'Món ăn FitBite',
+      price: it.price || 0,
+      quantity: it.quantity || 1,
+      image: it.image || 'https://picsum.photos/seed/food/200/200',
+      date: order.deliveryDate,
+      mealSlot: undefined
+    }));
   };
 
   // Re-order handler
@@ -677,7 +695,9 @@ export default function UserDashboard() {
                         <div>
                           <p className="font-bold text-sm text-gray-900">{item.name}</p>
                           <p className="text-xs text-gray-500">
-                            Số lượng: {item.quantity || 1} x {Number(item.price || 0).toLocaleString('vi-VN')}đ
+                            Số lượng: {item.quantity || 1} • {Number(item.price || 0).toLocaleString('vi-VN')}đ
+                            {item.date ? ` • Ngày ${item.date}` : ''}
+                            {item.mealSlot ? ` (${item.mealSlot})` : ''}
                           </p>
                         </div>
                       </div>

@@ -32,6 +32,10 @@ type UserOrder = {
       itemId?: string;
     }>;
   }>;
+  items?: Array<{
+    itemId?: string;
+    foodId?: string;
+  }>;
 };
 
 export default function FoodDetails() {
