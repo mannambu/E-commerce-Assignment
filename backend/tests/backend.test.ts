@@ -22,7 +22,7 @@ function runValidator(validator: RequestHandler, request: Partial<Request>) {
 
 const registration = {
   email: 'customer@example.com',
-  username: 'customer_test',
+  username: 'customertest',
   password: 'Customer123',
   confirm_password: 'Customer123',
   phone: '0901234567'

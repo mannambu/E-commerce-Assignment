@@ -70,6 +70,62 @@ test('roles and accounts with real HTTP, JWT and MongoDB transactions', { timeou
   const admin = accounts.get(UserRole.ADMIN)!
   const adminToken = tokens.get(UserRole.ADMIN)!
 
+  await t.test(
+    'Customer username is ASCII alphanumeric; Unicode profile name does not change login identity',
+    async () => {
+      const body = {
+        username: 'An123',
+        email: 'ascii-customer@example.com',
+        password,
+        confirm_password: password,
+        phone: '0901234567'
+      }
+      for (const username of [
+        'ab',
+        'a'.repeat(31),
+        'Nguyễn',
+        'Đang',
+        'user_name',
+        'a.b',
+        'a-b',
+        'a b',
+        ' abc',
+        'abc ',
+        'abc\n',
+        'e\u0301ab',
+        '用户123',
+        'abc😀'
+      ]) {
+        const response = await request('/users/register', undefined, 'POST', { ...body, username })
+        assert.equal(response.status, 422, username)
+        assert.ok(response.body.errors.username)
+        assert.equal(typeof response.body.errors.username.msg, 'string')
+        assert.equal(await database.users.countDocuments({ email: body.email }), 0)
+      }
+      assert.equal((await request('/users/register', undefined, 'POST', body)).status, 200)
+      const stored = (await database.users.findOne({ email: body.email }))!
+      assert.equal(stored.role, UserRole.CUSTOMER)
+      assert.notEqual(stored.password, password)
+      for (const identifier of [body.username, body.email.toUpperCase()]) {
+        assert.equal((await request('/users/login', undefined, 'POST', { identifier, password })).status, 200)
+      }
+      const token = (await users.login({ identifier: body.email, password })).access_token
+      assert.equal((await request('/users/me', token, 'PATCH', { fullName: 'Nguyễn Văn An' })).status, 200)
+      const profile = await request('/users/me', token)
+      assert.equal(profile.body.result.fullName, 'Nguyễn Văn An')
+      assert.equal(profile.body.result.username, body.username)
+      assert.equal((await request('/users/me', token, 'PATCH', { username: 'Tên có dấu' })).status, 422)
+      assert.equal((await request('/users/me', token, 'PATCH', { fullName: ' ' })).status, 422)
+      assert.equal((await request('/users/login', undefined, 'POST', { identifier: body.email, password })).status, 200)
+      assert.equal(
+        (await request('/users/login', undefined, 'POST', { identifier: body.username, password })).status,
+        200
+      )
+      await database.sessions.deleteMany({ user_id: stored._id })
+      await database.users.deleteOne({ _id: stored._id })
+    }
+  )
+
   await t.test('activity HTTP renews idle expiry once; refresh and background GET do not renew it', async () => {
     const customer = accounts.get(UserRole.CUSTOMER)!
     const logged = await users.login({ identifier: customer.email, password, remember_me: true })

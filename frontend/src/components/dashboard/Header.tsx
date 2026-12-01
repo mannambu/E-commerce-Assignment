@@ -28,6 +28,7 @@ type CurrentProfile = {
   _id?: string;
   email?: string;
   username?: string;
+  fullName?: string;
   phone?: string;
   role?: 'Customer' | 'Admin';
   account_status?: 'Active' | 'Pending' | 'Locked';
@@ -103,7 +104,7 @@ export default function Header({ title, userName, userRole, avatar, hideSearch =
   useEffect(() => {
     if (!showSettingsModal || !profile) return;
 
-    setFormUsername(profile.username || '');
+    setFormUsername(profile.fullName || profile.username || '');
     setFormPhone(profile.phone || '');
     setFormDateOfBirth(profile.date_of_birth ? String(profile.date_of_birth).slice(0, 10) : '');
 
@@ -163,7 +164,7 @@ export default function Header({ title, userName, userRole, avatar, hideSearch =
     return 'Người dùng';
   }, [profile?.role, user?.role, userRole]);
 
-  const effectiveName = userName || profile?.username || user?.username || 'Người dùng';
+  const effectiveName = userName || profile?.fullName || user?.fullName || profile?.username || user?.username || 'Người dùng';
   const effectiveEmail = profile?.email || 'N/A';
   const effectiveAvatar = profile?.avatar || avatar || 'https://i.pravatar.cc/150?u=fitbite';
 
@@ -213,12 +214,12 @@ export default function Header({ title, userName, userRole, avatar, hideSearch =
       }
 
       const updatePayload: {
-        username: string;
+        fullName: string;
         phone: string;
         date_of_birth?: string;
         avatar?: string | null;
       } = {
-        username: formUsername.trim(),
+        fullName: formUsername.trim(),
         phone: formPhone.trim()
       };
 
@@ -441,7 +442,8 @@ export default function Header({ title, userName, userRole, avatar, hideSearch =
         <Modal title="Hồ sơ của tôi" onClose={() => setShowProfileModal(false)}>
           <div className="space-y-3 text-sm">
             <Row label="ID" value={profile?._id || 'N/A'} />
-            <Row label="Tên người dùng" value={profile?.username || 'N/A'} />
+            <Row label="Tên đăng nhập" value={profile?.username || 'N/A'} />
+            <Row label="Họ và tên" value={profile?.fullName || profile?.username || 'N/A'} />
             <Row label="Email" value={profile?.email || 'N/A'} />
             <Row label="Số điện thoại" value={profile?.phone || 'N/A'} />
             <Row label="Vai trò" value={effectiveRole} />
@@ -507,7 +509,7 @@ export default function Header({ title, userName, userRole, avatar, hideSearch =
               </div>
             </div>
 
-            <Input label="Tên người dùng" value={formUsername} onChange={(e) => setFormUsername(e.target.value)} />
+            <Input label="Họ và tên" maxLength={100} value={formUsername} onChange={(e) => setFormUsername(e.target.value)} />
             <Input label="Số điện thoại" value={formPhone} onChange={(e) => setFormPhone(e.target.value)} />
             <Input label="Ngày sinh" type="date" value={formDateOfBirth} onChange={(e) => setFormDateOfBirth(e.target.value)} />
 

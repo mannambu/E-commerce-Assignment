@@ -44,7 +44,7 @@ export default function Checkout() {
   const checkoutAttempt = useRef<{ signature: string; key: string } | null>(null);
   const [shippingStatus, setShippingStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
 
-  const [fullName, setFullName] = useState(user?.username || '');
+  const [fullName, setFullName] = useState(user?.fullName || user?.username || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [address, setAddress] = useState('');
   const [quotedDistance, setQuotedDistance] = useState<number | null>(null);
@@ -75,7 +75,7 @@ export default function Checkout() {
   // Auto-fill from user profile
   useEffect(() => {
     if (user) {
-      if (!fullName && user.username) setFullName(user.username);
+      if (!fullName) setFullName(user.fullName || user.username || '');
       if (!phone && user.phone) setPhone(user.phone);
 
       const savedAddresses: UserAddress[] = Array.isArray(user.addresses) ? user.addresses : [];

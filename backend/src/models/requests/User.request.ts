@@ -50,6 +50,7 @@ export interface ResetPasswordReqBody {
 }
 
 export interface UpdateMeReqBody {
+  fullName?: string
   username?: string
   phone?: string
   date_of_birth?: string

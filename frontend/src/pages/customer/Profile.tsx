@@ -63,7 +63,7 @@ export default function Profile() {
   // Populate data from user
   useEffect(() => {
     if (user) {
-      setUsername(user.username || '');
+      setUsername(user.fullName || user.username || '');
       setPhone(user.phone || '');
       setDateOfBirth(user.date_of_birth ? String(user.date_of_birth).slice(0, 10) : '');
       setAvatarPreview(user.avatar || null);
@@ -112,7 +112,7 @@ export default function Profile() {
       }
 
       const payload: any = {
-        username: username.trim(),
+        fullName: username.trim(),
         phone: phone.trim(),
       };
       if (dateOfBirth) payload.date_of_birth = dateOfBirth;
@@ -132,7 +132,7 @@ export default function Profile() {
   // Open modal to add address
   const handleOpenAddAddress = () => {
     setEditingAddressId(null);
-    setAddrName(user?.username || '');
+    setAddrName(user?.fullName || user?.username || '');
     setAddrPhone(user?.phone || '');
     setAddrDetail('');
     setAddrIsDefault(addresses.length === 0);
@@ -324,7 +324,7 @@ export default function Profile() {
                 </label>
               </div>
               <div>
-                <h1 className="text-2xl sm:text-3xl font-black">{user?.username || 'Khách hàng FitBite'}</h1>
+                <h1 className="text-2xl sm:text-3xl font-black">{user?.fullName || user?.username || 'Khách hàng FitBite'}</h1>
                 <p className="text-orange-100 text-sm mt-1 flex items-center gap-2">
                   <Mail size={14} /> {user?.email}
                 </p>
@@ -374,10 +374,11 @@ export default function Profile() {
                 <form onSubmit={handleSaveProfile} className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Input
-                      label="Tên người dùng (Họ và tên)"
+                      label="Họ và tên"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
-                      placeholder="Nhập họ và tên hoặc tên người dùng"
+                      placeholder="Ví dụ: Nguyễn Văn An"
+                      maxLength={100}
                       icon={<UserIcon size={18} />}
                       required
                     />

@@ -167,3 +167,8 @@ Phi?n m?i l?u `policyVersion: 2`, `rememberMe`, `exp` (h?n kh?ng ho?t ??ng) v? `
 Activity xoay refresh v? gia h?n t?nh t? gi? server; frontend l?u c?p token m?i. Refresh n?n qua `/users/refresh-token` tr? c?p token v? `sessionExpiresAt` ? c?p g?c, gi? nguy?n h?n phi?n v? `last_used_at`. Tu?n t? h?a refresh/activity gi?a c?c tab ?? tr?nh d?ng c?ng token hai l?n; ch? m?t request c?nh tranh th?ng. Activity d?ng refresh n?n v?n ???c g?i sau khi access h?t h?n n?u phi?n c?n hi?u l?c. Phi?n h?t h?n/thu h?i tr? 401, kh?ng th? ph?c h?i b?ng activity.
 
 ??ng nh?p sai 5 l?n kh?a 15 ph?t. L?n kh?a m?i trong 1 gi? t?nh t? l?n kh?a tr??c t?ng g?p ??i, t?i ?a 120 ph?t; ngo?i c?a s? ?? tr? l?i 15 ph?t. C? `locked_until` trong l?i kh?a ?? giao di?n ??m ng??c. Kh?a Admin v?n ??c l?p v? kh?ng t? m?.
+# Cập nhật 01/12/2026: tên đăng nhập và họ tên
+
+Đăng ký Customer chỉ nhận `username` gồm 3–30 chữ cái ASCII hoặc chữ số, không dấu, khoảng trắng hay ký tự đặc biệt. `PATCH /users/me` nhận `fullName` (1–100 ký tự, cho phép tiếng Việt có dấu) riêng với username. Thay fullName không đổi định danh đăng nhập. Đăng nhập vẫn dùng email hoặc username qua `identifier`; tài khoản cũ không tự chuyển đổi.
+
+Xem [kết quả đối chiếu BE/FE và các điểm chưa khớp](auth-review-2026-12-01.md).

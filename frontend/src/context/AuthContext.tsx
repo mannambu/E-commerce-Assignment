@@ -78,6 +78,7 @@ export interface User {
   _id: string;
   email: string;
   username: string;
+  fullName?: string;
   role: UserRole;
   avatar?: string;
   phone?: string;
