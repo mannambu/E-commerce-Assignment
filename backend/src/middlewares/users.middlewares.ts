@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express'
 import { checkSchema, Schema } from 'express-validator'
 import { validatePassword } from '~/utils/crypto'
+import { validateUsername, USERNAME_MESSAGE } from '~/utils/username'
 import { ObjectId } from 'mongodb'
 import { TokenType } from '~/constants/enums'
 import HTTP_STATUS from '~/constants/httpStatus'
@@ -112,7 +113,28 @@ const accountFields: Schema = {
   }
 }
 
-export const registerValidator = validate(checkSchema(accountFields, ['body']))
+export const registerValidator = validate(
+  checkSchema(
+    {
+      ...accountFields,
+      username: {
+        custom: {
+          options: async (value: unknown) => {
+            let username: string
+            try {
+              username = validateUsername(value)
+            } catch {
+              throw new Error(USERNAME_MESSAGE)
+            }
+            if (await usersService.checkUsernameExist(username)) throw new Error(USERS_MESSAGES.USERNAME_ALREADY_EXISTS)
+            return true
+          }
+        }
+      }
+    },
+    ['body']
+  )
+)
 
 export const createUserValidator = validate(
   checkSchema(
@@ -489,6 +511,12 @@ export const healthProfileIntakeValidator = validate(
 export const updateMeValidator = validate(
   checkSchema(
     {
+      fullName: {
+        optional: true,
+        isString: { bail: true },
+        trim: true,
+        isLength: { options: { min: 1, max: 100 }, errorMessage: 'Họ và tên phải từ 1 đến 100 ký tự' }
+      },
       username: {
         optional: true,
         isString: {

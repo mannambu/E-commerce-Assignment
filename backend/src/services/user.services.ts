@@ -1,4 +1,5 @@
 import { foodAllowed, suggestDay } from '~/utils/menu'
+import { validateUsername } from '~/utils/username'
 import { getKitchenCutoff, parseDeliveryStart } from '~/utils/delivery'
 import { config } from 'dotenv'
 import { ClientSession, Filter, ObjectId } from 'mongodb'
@@ -153,7 +154,7 @@ class UsersService {
 
   async register(payload: RegisterReqBody) {
     const user_id = new ObjectId()
-    const username = payload.username.trim()
+    const username = validateUsername(payload.username)
 
     const user = new User({
       _id: user_id,
@@ -519,6 +520,7 @@ class UsersService {
 
   async updateMe(user_id: string, payload: UpdateMeReqBody) {
     const safePayload: {
+      fullName?: string
       username?: string
       phone?: string
       date_of_birth?: Date
@@ -530,7 +532,20 @@ class UsersService {
     const unsetPayload: { avatar?: '' } = {}
 
     if (typeof payload.username === 'string') {
-      safePayload.username = payload.username.trim()
+      const current = await databaseService.users.findOne({ _id: new ObjectId(user_id) })
+      if (payload.username !== current?.username) {
+        const username = validateUsername(payload.username)
+        if (await this.checkUsernameExist(username))
+          throw new ErrorWithStatus({ status: 409, message: 'Tên đăng nhập đã được sử dụng' })
+        safePayload.username = username
+      }
+    }
+
+    if (typeof payload.fullName === 'string') {
+      const fullName = payload.fullName.trim()
+      if (!fullName || fullName.length > 100)
+        throw new ErrorWithStatus({ status: 422, message: 'Họ và tên phải từ 1 đến 100 ký tự' })
+      safePayload.fullName = fullName
     }
 
     if (typeof payload.phone === 'string') {

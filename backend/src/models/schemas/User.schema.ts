@@ -74,6 +74,7 @@ export interface UserAddress {
 }
 
 export interface UserType {
+  fullName?: string
   _id?: ObjectId
   email: string
   username?: string
@@ -104,6 +105,7 @@ export interface UserType {
 }
 
 export default class User implements UserType {
+  fullName?: string
   _id?: ObjectId
   email: string
   username: string
@@ -136,6 +138,7 @@ export default class User implements UserType {
     this._id = user._id
     this.email = user.email
     this.username = user.username ?? ''
+    this.fullName = user.fullName
     this.avatar = user.avatar
     this.date_of_birth = user.date_of_birth
     this.password = user.password

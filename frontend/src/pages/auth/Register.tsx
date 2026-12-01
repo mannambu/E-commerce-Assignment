@@ -11,22 +11,11 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import api from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
 
-const hasVietnameseDiacritics = (str: string) =>
-  /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]/i.test(str);
+import { usernameSchema } from '@/lib/auth-validation';
 
 const registerSchema = z
   .object({
-    username: z
-      .string()
-      .trim()
-      .min(3, 'Tên người dùng phải từ 3 đến 30 ký tự')
-      .max(30, 'Tên người dùng tối đa 30 ký tự')
-      .refine((val) => !hasVietnameseDiacritics(val), {
-        message: 'Tên người dùng không được chứa tiếng Việt có dấu',
-      })
-      .refine((val) => /^[a-zA-Z0-9._ -]+$/.test(val), {
-        message: 'Tên người dùng chỉ gồm chữ không dấu, số, khoảng trắng hoặc ký tự (._-)',
-      }),
+    username: usernameSchema,
     email: z
       .string()
       .trim()
@@ -206,8 +195,11 @@ export default function Register() {
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <Input
-            label="Tên người dùng (Họ và tên)"
-            placeholder="Nhập họ và tên hoặc tên đăng nhập"
+            label="Tên đăng nhập"
+            placeholder="3–30 chữ cái không dấu hoặc chữ số"
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
             icon={<User size={18} />}
             error={errors.username?.message}
             disabled={isSubmitting}
