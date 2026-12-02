@@ -1,21 +1,15 @@
 import './setup'
 import assert from 'node:assert/strict'
 import { test, TestContext } from 'node:test'
-import nodemailer from 'nodemailer'
 import email from '../src/services/email.services'
+import { RESET_CODE_EXPIRES_MINUTES } from '../src/constants/password-reset'
 
-function configureSmtp(t: TestContext, overrides: Record<string, string | undefined> = {}) {
-  const values = {
-    SMTP_HOST: 'smtp.example.com',
-    SMTP_PORT: '465',
-    SMTP_SECURE: 'true',
-    SMTP_USER: 'sender@example.com',
-    SMTP_PASSWORD: 'test-only-password',
-    SMTP_FROM: 'Fitbite <sender@example.com>',
-    PASSWORD_RESET_URL: undefined,
+function configure(t: TestContext, overrides: Record<string, string | undefined> = {}) {
+  for (const [key, value] of Object.entries({
+    RESEND_API_KEY: 're_test_only',
+    EMAIL_FROM: 'Fitbite <sender@example.com>',
     ...overrides
-  }
-  for (const [key, value] of Object.entries(values)) {
+  })) {
     const previous = process.env[key]
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
@@ -26,102 +20,120 @@ function configureSmtp(t: TestContext, overrides: Record<string, string | undefi
   }
 }
 
-test('reset email contains the code and expiry, without a URL or user ID', async (t) => {
-  configureSmtp(t)
-  const messages: nodemailer.SendMailOptions[] = []
-  const transport = t.mock.method(nodemailer, 'createTransport', (options: any) => {
-    assert.equal(options.port, 465)
-    assert.equal(options.secure, true)
-    assert.equal(options.auth.user, 'sender@example.com')
-    return {
-      sendMail: async (message: nodemailer.SendMailOptions) => {
-        messages.push(message)
-      }
-    } as any
+test('reset sends HTTPS with a single recipient, OTP expiry and independent idempotency keys', async (t) => {
+  configure(t)
+  const requests: RequestInit[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, 'https://api.resend.com/emails')
+    requests.push(init)
+    return Response.json({ id: 'accepted-email-id' })
   })
   await email.sendPasswordReset('customer@example.com', '012345')
-  assert.equal(transport.mock.callCount(), 1)
-  assert.equal(messages[0].to, 'customer@example.com')
-  assert.match(String(messages[0].text), /012345/)
-  assert.match(String(messages[0].text), /15 phút/)
-  assert.doesNotMatch(String(messages[0].text), /https?:|localhost|user_id|forgot_password_token/)
+  await email.sendPasswordReset('customer@example.com', '654321')
+  const request = requests[0]
+  assert.equal(request.method, 'POST')
+  assert.equal(request.redirect, 'error')
+  assert.ok(request.signal)
+  const headers = new Headers(request.headers)
+  assert.equal(headers.get('Authorization'), 'Bearer re_test_only')
+  assert.equal(headers.get('Content-Type'), 'application/json')
+  assert.notEqual(headers.get('Idempotency-Key'), new Headers(requests[1].headers).get('Idempotency-Key'))
+  const message = JSON.parse(String(request.body))
+  assert.deepEqual(message.to, ['customer@example.com'])
+  assert.equal(message.from, 'Fitbite <sender@example.com>')
+  assert.match(message.text, /012345/)
+  assert.ok(message.text.includes(`${RESET_CODE_EXPIRES_MINUTES} phút`))
+  assert.doesNotMatch(message.text, /https?:|localhost|user_id|forgot_password_token/)
 })
 
-test('SMTP supports STARTTLS and ignores the obsolete reset URL', (t) => {
-  configureSmtp(t, { SMTP_PORT: '587', SMTP_SECURE: 'false', PASSWORD_RESET_URL: 'not-a-url' })
-  const config = email.getResetConfig()
-  assert.equal(config.port, 587)
-  assert.equal(config.secure, false)
-  assert.equal('resetUrl' in config, false)
-})
-
-test('notification mail uses one recipient, plain text and a stable message ID', async (t) => {
-  configureSmtp(t)
-  const messages: nodemailer.SendMailOptions[] = []
-  let closed = 0
-  t.mock.method(nodemailer, 'createTransport', ((options: Record<string, unknown>) => {
-    assert.equal(options.connectionTimeout, 10000)
-    assert.equal(options.greetingTimeout, 10000)
-    assert.equal(options.socketTimeout, 10000)
-    return {
-      close: () => {
-        closed++
-      },
-      sendMail: async (message: nodemailer.SendMailOptions) => {
-        messages.push(message)
-        return { accepted: ['customer@example.com'], rejected: [] }
-      }
-    }
-  }) as unknown as typeof nodemailer.createTransport)
-  const notification = {
+test('notifications have stable retry keys and plain text without header injection', async (t) => {
+  configure(t)
+  const requests: RequestInit[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    requests.push(init)
+    return Response.json({ id: 'id' })
+  })
+  const notice = {
     id: '0123456789abcdef01234567',
-    title: 'Hidden\r\nBcc: attacker',
+    title: 'Order\r\nBcc: attacker',
     message: '<script>literal text</script>'
   }
-  await email.sendNotification('customer@example.com', notification)
-  await email.sendNotification('customer@example.com', notification)
-  assert.deepEqual(messages[0].to, { address: 'customer@example.com', name: '' })
-  assert.equal(messages[0].html, undefined)
-  assert.doesNotMatch(String(messages[0].subject), /[\r\n]/)
-  assert.match(String(messages[0].text), /<script>literal text<\/script>/)
-  assert.equal(messages[0].messageId, messages[1].messageId)
-  assert.equal(closed, 2)
-  for (const recipient of ['a@example.com,b@example.com', 'a@example.com\r\nBcc:b@example.com', '', 'invalid'])
-    await assert.rejects(email.sendNotification(recipient, notification), /Invalid/)
-  assert.equal(messages.length, 2)
-})
-
-test('notification mail does not claim success when SMTP rejects the recipient', async (t) => {
-  configureSmtp(t)
-  t.mock.method(nodemailer, 'createTransport', (() => ({
-    close: () => {},
-    sendMail: async () => ({ accepted: [], rejected: ['customer@example.com'] })
-  })) as unknown as typeof nodemailer.createTransport)
-  await assert.rejects(
-    email.sendNotification('customer@example.com', {
-      id: '0123456789abcdef01234567',
-      title: 'Order',
-      message: 'Confirmed'
-    }),
-    /did not accept/
+  await email.sendNotification('customer@example.com', notice)
+  await email.sendNotification('customer@example.com', notice)
+  const message = JSON.parse(String(requests[0].body))
+  assert.equal(message.html, undefined)
+  assert.doesNotMatch(message.subject, /[\r\n]/)
+  assert.match(message.text, /<script>literal text<\/script>/)
+  assert.equal(
+    new Headers(requests[0].headers).get('Idempotency-Key'),
+    new Headers(requests[1].headers).get('Idempotency-Key')
   )
+  for (const recipient of ['a@example.com,b@example.com', 'a@example.com\r\nBcc:b@example.com', '', 'invalid']) {
+    await assert.rejects(email.sendNotification(recipient, notice), /Invalid/)
+    await assert.rejects(email.sendPasswordReset(recipient, '012345'), /Invalid/)
+  }
+  assert.equal(requests.length, 2)
 })
 
-test('incomplete or malformed SMTP configuration returns a service error', async (t) => {
+test('provider failures and malformed success never count as accepted or leak secrets in logs', async (t) => {
+  configure(t)
+  const logs: unknown[][] = []
+  t.mock.method(console, 'error', (...args: unknown[]) => {
+    logs.push(args)
+  })
+  for (const status of [401, 403, 429, 500]) {
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ message: 'SECRET provider message' }, { status }))
+    await assert.rejects(email.sendPasswordReset('customer@example.com', '012345'), {
+      code: 'PROVIDER_REJECTED',
+      status
+    })
+  }
+  for (const body of [{}, { id: '' }, null]) {
+    t.mock.method(globalThis, 'fetch', async () => Response.json(body))
+    await assert.rejects(email.sendPasswordReset('customer@example.com', '012345'), { code: 'INVALID_RESPONSE' })
+  }
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('SECRET network details')
+  })
+  await assert.rejects(email.sendPasswordReset('customer@example.com', '012345'), { code: 'NETWORK_OR_RESPONSE_ERROR' })
+  assert.doesNotMatch(JSON.stringify(logs), /SECRET|re_test_only|customer@example.com|012345/)
+  assert.equal(logs.length, 8)
+})
+
+test('stalled HTTPS request is aborted and logged as TIMEOUT', async (t) => {
+  configure(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(console, 'error', () => {})
+  t.mock.method(
+    globalThis,
+    'fetch',
+    (_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+  )
+  const result = assert.rejects(email.sendPasswordReset('customer@example.com', '012345'), { code: 'TIMEOUT' })
+  t.mock.timers.tick(15000)
+  await result
+})
+
+test('missing or malformed HTTPS configuration fails before network access', async (t) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Must not send')
+  })
   for (const overrides of [
-    { SMTP_HOST: '' },
-    { SMTP_FROM: ' ' },
-    { SMTP_PORT: '' },
-    { SMTP_PORT: 'abc' },
-    { SMTP_PORT: '65536' },
-    { SMTP_PORT: '465.5' },
-    { SMTP_SECURE: 'yes' },
-    { SMTP_PASSWORD: undefined },
-    { SMTP_USER: undefined }
+    { RESEND_API_KEY: undefined },
+    { RESEND_API_KEY: '"re_test"' },
+    { RESEND_API_KEY: 're bad' },
+    { EMAIL_FROM: undefined },
+    { EMAIL_FROM: 'bad' },
+    { EMAIL_FROM: 'a@example.com\r\nBcc:b@example.com' }
   ]) {
-    await t.test(Object.keys(overrides)[0], (child) => {
-      configureSmtp(child, overrides)
+    await t.test(JSON.stringify(overrides), (child) => {
+      configure(child, overrides)
+      assert.throws(() => email.getEmailConfig(), { status: 503 })
       assert.throws(() => email.getResetConfig(), { status: 503 })
     })
   }
+  assert.equal(fetchMock.mock.callCount(), 0)
 })

@@ -21,7 +21,7 @@ export default interface Notification {
     leaseUntil?: Date
     lockToken?: ObjectId
     sentAt?: Date // SMTP accepted the message; not proof of inbox delivery.
-    lastErrorCode?: 'SMTP_ERROR' | 'RECIPIENT_UNAVAILABLE' | 'DELIVERY_UNKNOWN'
+    lastErrorCode?: 'SMTP_ERROR' | 'EMAIL_API_ERROR' | 'RECIPIENT_UNAVAILABLE' | 'DELIVERY_UNKNOWN'
   }
   createdAt?: Date
 }

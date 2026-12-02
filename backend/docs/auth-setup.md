@@ -81,24 +81,20 @@ Mật khẩu tạo/reset cần 8–50 ký tự, tối đa 72 byte UTF-8 (Bcrypt 
 
 ## 5. Cấu hình email reset
 
-Điền cấu hình SMTP của dịch vụ email bạn dùng; có thể dùng SMTP thử nghiệm có giao diện xem hộp thư:
+Từ 03/12/2026, reset và thông báo dùng Resend HTTPS API, tương thích Render Free. Xem [hướng dẫn triển khai Resend](resend-setup.md).
 
 ```dotenv
-SMTP_HOST=<smtp-host>
-SMTP_PORT=587
-SMTP_SECURE=false
-SMTP_USER=<smtp-user>
-SMTP_PASSWORD="<smtp-password>"
-SMTP_FROM="Fitbite <dia-chi-gui-duoc-xac-nhan@example.com>"
+RESEND_API_KEY=re_YOUR_API_KEY
+EMAIL_FROM="Fitbite <onboarding@resend.dev>"
 ```
 
-`SMTP_SECURE=true` cho kết nối TLS trực tiếp, thường là cổng 465; cổng 587 dùng `false` để nâng cấp STARTTLS. SMTP local không yêu cầu đăng nhập có thể bỏ `SMTP_USER` và `SMTP_PASSWORD`. [Tài liệu Nodemailer SMTP](https://nodemailer.com/smtp).
+Địa chỉ thử nghiệm chỉ gửi được đến email đăng ký Resend. Để gửi cho khách hàng, xác minh domain riêng và thay EMAIL_FROM bằng địa chỉ thuộc domain đó. Trên Render nhập giá trị không kèm dấu ngoặc kép. Các biến SMTP cũ không còn được sử dụng.
 
 Khởi động lại backend sau khi sửa `.env`. Reset gửi mã 6 chữ số qua email, không cần `PASSWORD_RESET_URL` hoặc tên miền frontend. `JWT_SECRET_FORGOT_PASSWORD_TOKEN` và `FORGOT_PASSWORD_TOKEN_EXPIRES_IN` không được sử dụng. Giữ hai JWT secret access/refresh riêng biệt.
 
 1. Dùng một tài khoản có email nhận thư thật; các địa chỉ `.test` không nhận được email Internet. Có thể tạo Customer bằng đăng ký hoặc tạo Manager bằng Admin.
 2. `POST /users/forgot-password` với `{ "email": "..." }`.
-3. API trả thông báo chung, **không trả mã**. Cấu hình SMTP thiếu/sai định dạng trả 503 cho mọi email. Nếu SMTP gửi lỗi, API vẫn trả thông báo chung để không lộ tài khoản; server ghi thông báo lỗi chung và hủy mã chưa gửi.
+3. API trả thông báo chung, **không trả mã**. Cấu hình Resend HTTPS API thiếu/sai định dạng trả 503 cho mọi email. Nếu Resend HTTPS API gửi lỗi, API vẫn trả thông báo chung để không lộ tài khoản; server ghi thông báo lỗi chung và hủy mã chưa gửi.
 4. Đọc mã trong email, gửi `POST /users/reset-password`:
 
 ```json
@@ -114,7 +110,7 @@ Khởi động lại backend sau khi sửa `.env`. Reset gửi mã 6 chữ số 
 
 5. Mật khẩu được đổi sang Bcrypt, mã reset bị xóa, `tokenVersion` tăng và mọi session cũ bị xóa. Đăng nhập lại bằng mật khẩu mới.
 
-Mã có hạn 15 phút, chỉ dùng một lần và cho phép tối đa 5 lần kiểm tra mỗi mã. Sai/hết hạn/đã dùng/hết lượt trả 401; dữ liệu không đúng định dạng trả 422. Gửi lại sau ít nhất 60 giây sẽ tạo mã mới và đặt lại số lần thử. Thời gian chờ vẫn áp dụng khi SMTP thất bại. DB lưu Bcrypt hash trong field cũ `forgot_password_token`, thêm `forgot_password_attempts` và `forgot_password_requested_at` khi yêu cầu mã; không cần chạy migration. Link/token cũ không còn dùng được, hãy yêu cầu mã mới. Reset không tự mở khóa tài khoản bị Admin khóa hoặc khóa tạm.
+Mã có hạn 5 phút, chỉ dùng một lần và cho phép tối đa 5 lần kiểm tra mỗi mã. Sai/hết hạn/đã dùng/hết lượt trả 401; dữ liệu không đúng định dạng trả 422. Gửi lại sau ít nhất 60 giây sẽ tạo mã mới và đặt lại số lần thử. Thời gian chờ vẫn áp dụng khi Resend HTTPS API thất bại. DB lưu Bcrypt hash trong field cũ `forgot_password_token`, thêm `forgot_password_attempts` và `forgot_password_requested_at` khi yêu cầu mã; không cần chạy migration. Link/token cũ không còn dùng được, hãy yêu cầu mã mới. Reset không tự mở khóa tài khoản bị Admin khóa hoặc khóa tạm.
 
 Import [Password-Reset.postman_collection.json](../postman/Password-Reset.postman_collection.json). Đặt `baseUrl` là địa chỉ backend đang chạy, `resetEmail` là email tài khoản đã đăng ký, `newPassword` là mật khẩu mới. Chạy request 1 để nhận mã, điền `resetCode` từ email rồi chạy request 2 và 3. Request 2 không tự chạy lại bước gửi mã. Khi triển khai public, chỉ đổi `baseUrl` sang địa chỉ HTTPS của backend; nội dung email không chứa URL. Frontend sau này chỉ cần form email, mã và mật khẩu mới gọi cùng hai API.
 
@@ -155,7 +151,7 @@ npm.cmd run build
 npm.cmd run lint
 ```
 
-Test dùng DB giả và SMTP giả; kiểm tra JWT/Bcrypt thật, logout, logout-all, refresh đồng thời, reset hết hạn/đã dùng, khóa/mở, tạo Manager và quyền đọc đơn. Các ca HTTP reset còn kiểm tra phản hồi không lộ tài khoản, hạn mã 15 phút, cooldown không gửi thêm thư, lỗi validation không tiêu tốn lượt thử, reset không mở khóa tạm và không trả token đăng nhập mới. Cần thử thêm trên Atlas + SMTP của bạn để xác nhận quyền DB, transaction và khả năng gửi thư thực tế.
+Test dùng DB giả và Resend HTTPS API giả; kiểm tra JWT/Bcrypt thật, logout, logout-all, refresh đồng thời, reset hết hạn/đã dùng, khóa/mở, tạo Manager và quyền đọc đơn. Các ca HTTP reset còn kiểm tra phản hồi không lộ tài khoản, hạn mã 5 phút, cooldown không gửi thêm thư, lỗi validation không tiêu tốn lượt thử, reset không mở khóa tạm và không trả token đăng nhập mới. Cần thử thêm trên Atlas + Resend HTTPS API của bạn để xác nhận quyền DB, transaction và khả năng gửi thư thực tế.
 
 
 ## C?-05 ? ch?nh s?ch phi?n t? 28/11/2026

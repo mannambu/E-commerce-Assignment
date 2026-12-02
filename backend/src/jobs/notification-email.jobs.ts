@@ -12,7 +12,7 @@ export function startNotificationEmailJob() {
       await notificationEmail.processBatch()
       reportedError = false
     } catch {
-      if (!reportedError) console.error('Notification email worker failed; check SMTP and database configuration')
+      if (!reportedError) console.error('Notification email worker failed; check Resend and database configuration')
       reportedError = true
     } finally {
       running = false

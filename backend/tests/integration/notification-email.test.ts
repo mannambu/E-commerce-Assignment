@@ -98,7 +98,7 @@ test('notification email queue on a replica set, with mocked SMTP only', { timeo
         const saved = (await db.notifications.findOne({ _id: notification._id }))!
         assert.equal(saved.email!.attempts, attempt)
         assert.equal(saved.email!.status, attempt === 5 ? 'Failed' : 'Pending')
-        assert.equal(saved.email!.lastErrorCode, 'SMTP_ERROR')
+        assert.equal(saved.email!.lastErrorCode, 'EMAIL_API_ERROR')
         assert.equal(JSON.stringify(saved).includes('SECRET'), false)
         assert.equal(saved.message, notification.message)
         if (attempt < 5) assert.equal(await worker.processNext(time), false)
@@ -269,7 +269,7 @@ test('notification email queue on a replica set, with mocked SMTP only', { timeo
     'missing SMTP config consumes no attempts; worker is opt-in and never sends when disabled',
     async (t) => {
       await db.notifications.insertOne(entry())
-      t.mock.method(email, 'getSmtpConfig', () => {
+      t.mock.method(email, 'getEmailConfig', () => {
         throw new Error('Missing SMTP')
       })
       await assert.rejects(worker.processBatch(), /Missing SMTP/)

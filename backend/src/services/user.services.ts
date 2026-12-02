@@ -407,7 +407,7 @@ class UsersService {
           $unset: { forgot_password_expires_at: '' }
         }
       )
-      console.error('Password reset email failed; check SMTP configuration.')
+      console.error('Password reset email failed; check Resend configuration and email delivery logs.')
     }
     return response
   }

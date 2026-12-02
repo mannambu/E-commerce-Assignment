@@ -1,4 +1,5 @@
 import './setup'
+import { RESET_CODE_EXPIRES_MINUTES } from '../src/constants/password-reset'
 import assert from 'node:assert/strict'
 import { test, TestContext } from 'node:test'
 import { createHash } from 'node:crypto'
@@ -600,8 +601,8 @@ test('public recovery HTTP responses hide account existence and reject invalid i
   const known = await api('/users/forgot-password', undefined, 'POST', { email: account.email })
   assert.equal(known.status, 200)
   assert.deepEqual(Object.keys(known.body), ['message'])
-  assert.ok(Number(account.forgot_password_expires_at) >= startedAt + 15 * 60000)
-  assert.ok(Number(account.forgot_password_expires_at) <= Date.now() + 15 * 60000)
+  assert.ok(Number(account.forgot_password_expires_at) >= startedAt + RESET_CODE_EXPIRES_MINUTES * 60000)
+  assert.ok(Number(account.forgot_password_expires_at) <= Date.now() + RESET_CODE_EXPIRES_MINUTES * 60000)
   const unknown = await api('/users/forgot-password', undefined, 'POST', { email: 'missing@example.com' })
   const repeated = await api('/users/forgot-password', undefined, 'POST', { email: account.email })
   assert.deepEqual(unknown, known)
