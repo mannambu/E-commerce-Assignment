@@ -54,8 +54,8 @@ export default function AdminFoodDiary() {
       const res = await api.get(`/admin/food-diary?days=${queryDays}`);
       setData(res.data?.result || null);
     } catch (error: any) {
-      console.error('Loi tai admin food diary:', error);
-      setWarning(error?.response?.data?.message || 'Khong the tai du lieu nhat ky thuc pham.');
+      console.error('Lỗi tải nhật ký thực phẩm quản trị:', error);
+      setWarning(error?.response?.data?.message || 'Không thể tải dữ liệu nhật ký thực phẩm.');
     } finally {
       setIsLoading(false);
     }
@@ -109,7 +109,7 @@ export default function AdminFoodDiary() {
     <div className="flex min-h-screen role-page-shell">
       <Sidebar role="admin" />
       <div className="flex-1 flex flex-col min-w-0">
-        <Header title="Nhat ky thuc pham he thong" userRole="Quan tri vien" hideSearch={true} />
+        <Header title="Nhật ký thực phẩm hệ thống" userRole="Quản trị viên" hideSearch={true} />
 
         <main className="p-8 space-y-6 overflow-y-auto min-w-0">
           {warning ? (
@@ -120,15 +120,15 @@ export default function AdminFoodDiary() {
 
           <section className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="bg-white rounded-2xl border border-gray-100 p-5">
-              <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Tong calorie</p>
+              <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Tổng calo</p>
               <p className="text-2xl font-black text-gray-900 mt-2">{Math.round(summary?.totalCalories || 0).toLocaleString('vi-VN')}</p>
             </div>
             <div className="bg-white rounded-2xl border border-gray-100 p-5">
-              <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Tu don hang</p>
+              <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Từ đơn hàng</p>
               <p className="text-2xl font-black text-gray-900 mt-2">{Math.round(summary?.orderCalories || 0).toLocaleString('vi-VN')}</p>
             </div>
             <div className="bg-white rounded-2xl border border-gray-100 p-5">
-              <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Nhap tay</p>
+              <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Nhập tay</p>
               <p className="text-2xl font-black text-gray-900 mt-2">{Math.round(summary?.manualCalories || 0).toLocaleString('vi-VN')}</p>
             </div>
             <div className="bg-white rounded-2xl border border-gray-100 p-5">
@@ -138,14 +138,14 @@ export default function AdminFoodDiary() {
           </section>
 
           <section className="bg-white rounded-[28px] shadow-sm border border-gray-100 p-5 space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative w-full md:w-[22rem]">
+            <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_160px_64px_92px] items-center gap-3">
+              <div className="relative w-full">
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Tim theo user, email, userId..."
+                  placeholder="Tìm theo người dùng, email, mã người dùng..."
                   className="w-full h-11 pl-10 pr-4 rounded-xl border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-orange-500/10"
                 />
               </div>
@@ -155,34 +155,32 @@ export default function AdminFoodDiary() {
                 onChange={(e) => setSourceFilter(e.target.value as 'all' | 'order' | 'manual' | 'mealPlan')}
                 className="h-11 px-4 rounded-xl border border-gray-200 bg-white text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-orange-500/10"
               >
-                <option value="all">Tat ca nguon</option>
-                <option value="order">Tu don hang</option>
-                <option value="manual">Nhap tay</option>
+                <option value="all">Tất cả nguồn</option>
+                <option value="order">Từ đơn hàng</option>
+                <option value="manual">Nhập tay</option>
                 <option value="mealPlan">Từ thực đơn</option>
               </select>
 
-              <div className="flex items-center gap-2 ml-auto">
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={days}
-                  onChange={(e) => setDays(e.target.value)}
-                  className="w-24 h-11 px-3 rounded-xl border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-orange-500/10"
-                />
-                <button
-                  type="button"
-                  onClick={() => fetchDiary(days)}
-                  className="h-11 px-4 rounded-xl bg-[#c1e06d] text-gray-900 text-sm font-black hover:bg-[#b1d05d] transition-colors"
-                >
-                  Tai lai
-                </button>
-              </div>
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={days}
+                onChange={(e) => setDays(e.target.value)}
+                className="w-full h-11 px-2 text-center rounded-xl border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-orange-500/10"
+              />
+              <button
+                type="button"
+                onClick={() => fetchDiary(days)}
+                className="w-full h-11 px-4 rounded-xl bg-[#c1e06d] text-gray-900 text-sm font-black hover:bg-[#b1d05d] transition-colors"
+              >
+                Tải lại
+              </button>
             </div>
 
             <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 p-3 text-xs text-gray-600 inline-flex items-center gap-2">
               <CalendarDays size={14} />
-              Dang hien thi du lieu {data?.days || 14} ngay gan nhat, tu {data?.since ? new Date(data.since).toLocaleDateString('vi-VN') : 'N/A'}.
+              Đang hiển thị dữ liệu {data?.days || 14} ngày gần nhất, từ {data?.since ? new Date(data.since).toLocaleDateString('vi-VN') : 'N/A'}.
             </div>
           </section>
 
@@ -190,26 +188,26 @@ export default function AdminFoodDiary() {
             <table className="w-full min-w-[1100px] border-collapse text-left">
               <thead>
                 <tr className="text-[10px] font-bold text-gray-400 uppercase tracking-wider bg-gray-50/40 border-b border-gray-100">
-                  <th className="px-6 py-4">Nguoi dung</th>
-                  <th className="px-6 py-4">Ngay</th>
-                  <th className="px-6 py-4">Tong calorie</th>
-                  <th className="px-6 py-4">Order</th>
-                  <th className="px-6 py-4">Manual</th>
-                  <th className="px-6 py-4">Thực đơn</th>
-                  <th className="px-6 py-4">So ban ghi</th>
+                  <th className="px-6 py-4 align-middle">Người dùng</th>
+                  <th className="px-6 py-4 align-middle">Ngày</th>
+                  <th className="px-6 py-4 align-middle">Tổng calo</th>
+                  <th className="px-6 py-4 align-middle">Đơn hàng</th>
+                  <th className="px-6 py-4 align-middle">Nhập tay</th>
+                  <th className="px-6 py-4 align-middle">Thực đơn</th>
+                  <th className="px-6 py-4 align-middle">Số bản ghi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
                 {rows.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-6 py-10 text-center text-sm text-gray-500">
-                      Khong tim thay dong log phu hop.
+                      Không tìm thấy dòng nhật ký phù hợp.
                     </td>
                   </tr>
                 ) : (
                   rows.map((row) => (
                     <tr key={`${row.userId}-${row.date}`} className="hover:bg-gray-50/60 transition-colors">
-                      <td className="px-6 py-4">
+                      <td className="px-6 py-5 align-middle">
                         <div className="flex items-center gap-2">
                           <UserCircle2 size={16} className="text-gray-400" />
                           <div>
@@ -218,15 +216,17 @@ export default function AdminFoodDiary() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-700">{new Date(row.date).toLocaleDateString('vi-VN')}</td>
-                      <td className="px-6 py-4 text-sm font-black text-gray-900 inline-flex items-center gap-1">
-                        <Flame size={14} className="text-orange-500" />
-                        {Math.round(row.totalCalories).toLocaleString('vi-VN')}
+                      <td className="px-6 py-5 align-middle text-sm text-gray-700">{new Date(row.date).toLocaleDateString('vi-VN')}</td>
+                      <td className="px-6 py-5 align-middle">
+                        <div className="flex items-center gap-1 text-sm font-black text-gray-900">
+                          <Flame size={14} className="text-orange-500" />
+                          {Math.round(row.totalCalories).toLocaleString('vi-VN')}
+                        </div>
                       </td>
-                      <td className="px-6 py-4 text-sm text-blue-700 font-semibold">{Math.round(row.sources.Order || 0).toLocaleString('vi-VN')}</td>
-                      <td className="px-6 py-4 text-sm text-green-700 font-semibold">{Math.round(row.sources.Manual || 0).toLocaleString('vi-VN')}</td>
-                      <td className="px-6 py-4 text-sm text-gray-700 font-semibold">{Math.round(row.sources.MealPlan || 0).toLocaleString('vi-VN')}</td>
-                      <td className="px-6 py-4 text-sm text-gray-700">{row.entriesCount}</td>
+                      <td className="px-6 py-5 align-middle text-sm text-blue-700 font-semibold">{Math.round(row.sources.Order || 0).toLocaleString('vi-VN')}</td>
+                      <td className="px-6 py-5 align-middle text-sm text-green-700 font-semibold">{Math.round(row.sources.Manual || 0).toLocaleString('vi-VN')}</td>
+                      <td className="px-6 py-5 align-middle text-sm text-gray-700 font-semibold">{Math.round(row.sources.MealPlan || 0).toLocaleString('vi-VN')}</td>
+                      <td className="px-6 py-5 align-middle text-sm text-gray-700">{row.entriesCount}</td>
                     </tr>
                   ))
                 )}
