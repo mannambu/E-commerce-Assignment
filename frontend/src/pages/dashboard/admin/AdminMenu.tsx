@@ -174,7 +174,7 @@ export default function AdminMenu() {
     if (status === 'oos') return food.isActive && avail <= 0;
     return !food.isActive;
   });
-  return <AdminPage title="Quản lý món ăn" {...resource} onReload={busy ? undefined : resource.reload}>
+  return <AdminPage title="Quản lý món ăn" {...resource} onReload={undefined}>
 
     {error && <Notice error>
       {error}
@@ -187,7 +187,18 @@ export default function AdminMenu() {
 
       <div className="flex justify-between items-center gap-4">
         <h2 className="text-xl font-black text-gray-900">Danh mục món ăn</h2>
-        <button className={actionClass} disabled={busy} onClick={() => open()}><Plus size={16} />Thêm món ăn</button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            className={secondaryClass}
+            disabled={busy || resource.loading}
+            onClick={resource.reload}
+          >
+            <RefreshCw size={15} className={resource.loading ? 'animate-spin' : ''} />
+            Tải lại
+          </button>
+          <button className={actionClass} disabled={busy} onClick={() => open()}><Plus size={16} />Thêm món ăn</button>
+        </div>
       </div>
 
       <form onSubmit={event => { event.preventDefault(); setQuery(search.trim()); setPage(1); }} className="flex flex-wrap items-center gap-3">
@@ -221,15 +232,6 @@ export default function AdminMenu() {
           <option value="inactive">Đã ẩn (soft-hide)</option>
         </select>
         <button className={secondaryClass}>Tìm kiếm</button>
-        <button
-          type="button"
-          className={secondaryClass}
-          disabled={busy || resource.loading}
-          onClick={resource.reload}
-        >
-          <RefreshCw size={15} className={resource.loading ? 'animate-spin' : ''} />
-          Tải lại
-        </button>
       </form>
 
       <div className="overflow-x-auto">
