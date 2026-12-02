@@ -67,15 +67,54 @@ class EmailService {
   }
 
   async sendPasswordReset(email: string, code: string) {
+    if (!validRecipient(email)) {
+      throw new Error('Invalid password reset recipient')
+    }
+
     const { from, ...smtp } = this.getResetConfig()
-    const transport = nodemailer.createTransport({ ...smtp, connectionTimeout: 10000, socketTimeout: 10000 })
-    await transport.sendMail({
-      from,
-      to: email,
-      subject: 'Fitbite - Đặt lại mật khẩu',
-      text: `Mã xác nhận đặt lại mật khẩu của bạn là: ${code}\n\nNhập mã này cùng email đã đăng ký để đặt mật khẩu mới. Mã có hiệu lực ${RESET_CODE_EXPIRES_MINUTES} phút và chỉ dùng một lần.\nKhông chia sẻ mã này với người khác. Nếu bạn không yêu cầu, hãy bỏ qua email này.`
+
+    const transport = nodemailer.createTransport({
+      ...smtp,
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 10000
     })
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          transport.close()
+          reject(new Error('Password reset SMTP timeout'))
+        }, 30000)
+      })
+
+      const result = await Promise.race([
+        transport.sendMail({
+          from,
+          to: { address: email, name: '' },
+          subject: 'Fitbite - Đặt lại mật khẩu',
+          text: [
+            `Mã xác nhận đặt lại mật khẩu: ${code}`,
+            `Mã có hiệu lực ${RESET_CODE_EXPIRES_MINUTES} phút.`,
+            'Mã chỉ được sử dụng một lần.',
+            'Không chia sẻ mã này với bất kỳ ai.',
+            'Nếu bạn không yêu cầu, hãy bỏ qua email này.'
+          ].join('\n\n')
+        }),
+        timeout
+      ])
+
+      if (!result.accepted?.length || result.rejected?.length) {
+        throw new Error('SMTP did not accept recipient')
+      }
+    } finally {
+      if (timer) clearTimeout(timer)
+      transport.close()
+    }
   }
+  
 }
 
 export default new EmailService()
