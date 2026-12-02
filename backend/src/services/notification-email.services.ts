@@ -8,7 +8,7 @@ export const NOTIFICATION_LEASE_MS = 5 * 60 * 1000
 const RETRY_DELAYS_MS = [60000, 5 * 60000, 15 * 60000, 60 * 60000]
 
 class NotificationEmailService {
-  // Only committed records with an explicit email state are eligible. SMTP is outside all business transactions.
+  // Only committed records with an explicit email state are eligible. Email delivery is outside all business transactions.
   async processNext(now = new Date()) {
     await database.notifications.updateMany(
       {
@@ -68,7 +68,7 @@ class NotificationEmailService {
       await database.notifications.updateOne(owner, {
         $set: {
           'email.status': attempts >= NOTIFICATION_MAX_ATTEMPTS ? 'Failed' : 'Pending',
-          'email.lastErrorCode': 'SMTP_ERROR',
+          'email.lastErrorCode': 'EMAIL_API_ERROR',
           'email.nextAttemptAt': new Date(
             now.getTime() + RETRY_DELAYS_MS[Math.min(attempts - 1, RETRY_DELAYS_MS.length - 1)]
           )
@@ -77,7 +77,7 @@ class NotificationEmailService {
       })
       return true
     }
-    // A DB failure after SMTP acceptance leaves the lease for recovery, not a false success record.
+    // A DB failure after Email delivery acceptance leaves the lease for recovery, not a false success record.
     await database.notifications.updateOne(owner, {
       $set: { 'email.status': 'Sent', 'email.sentAt': new Date() },
       $unset: { ...cleanup, 'email.lastErrorCode': '' }
@@ -87,7 +87,7 @@ class NotificationEmailService {
 
   async processBatch(limit = 20) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid email batch size')
-    emailService.getSmtpConfig() // A missing config must not consume attempts on every pending message.
+    emailService.getEmailConfig() // A missing config must not consume attempts on every pending message.
     let processed = 0
     while (processed < limit && (await this.processNext())) processed++
     return processed
